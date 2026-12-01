@@ -1,62 +1,66 @@
 # mgc4-ageing
 
-Tests whether an mg.C4-like microglial state, described in human tauopathy brains by Han, Rexach and colleagues (*Nat Commun* 2026, doi:10.1038/s41467-026-73007-1), expands with normal ageing in the mouse brain.
+## What this tests
 
-The original cohort was age-matched, so the question could not be tested there. This repo scores brain microglia from Tabula Muris Senis (Brain myeloid cells, Smart-seq2) against the mg.C4 genes and asks whether the score, or the share of mg.C4-high cells, rises with age across mice.
+Han, Rexach and colleagues described mg.C4, a microglial state in human tauopathy brains (*Nat Commun* 2026, doi:10.1038/s41467-026-73007-1). Their cohort was age-matched, so it could not show whether the state changes with age. This repository scores mouse brain microglia from Tabula Muris Senis against the mg.C4 genes and tests whether the scores, or the share of mg.C4-high cells, rise with age across mice.
 
 ## Data
 
-Tabula Muris Senis "Brain myeloid cells" (Smart-seq2), dataset `c08f8441-4a10-4748-872a-e70c0bcccdba`, read from CELLxGENE Census version `2025-11-08`. Cells annotated as microglia: 14 mice at 3, 18 and 24 months.
+The cells are the microglia in the Tabula Muris Senis "Brain myeloid cells" dataset (Smart-seq2), read from CELLxGENE Census version 2025-11-08 as dataset c08f8441-4a10-4748-872a-e70c0bcccdba. There are 13,130 cells from 14 mice: six at 3 months (three male, three female), four at 18 months (two male, two female) and four at 24 months (all male).
 
-Age comes from the donor ID (`24_58_M` is 24 months). The Census development stage lumps the oldest mice into "20-month-old stage and over", so it can't give their exact age. The two are checked against each other, and the run stops if they disagree.
+Census flags these cells as `is_primary_data=False` because the "All - Smart-seq2" dataset holds the primary copies of the same cells. The download selects the dataset by its ID, which takes each cell once.
 
-The cells in this dataset are flagged `is_primary_data=False` because the "All - Smart-seq2" dataset holds the primary copy. The fetch selects this dataset by ID, so no cell appears twice.
+Each mouse's age is read from its donor ID: `24_58_M` is 24 months old. Census records the oldest mice only as "20-month-old stage and over", so the stage cannot give their exact age. The code checks the donor ID against the stage and stops if they disagree.
 
-## Run
+## How to run
+
+Run these from the repository root, since `data/` and `results/` are relative paths. The conda environment installs the package in editable mode with its development extras.
 
 ```bash
 conda env create -f environment.yml
 conda activate mgc4-ageing
-python -m pytest tests                    # synthetic pipeline check and orthology fixture test
-python src/fetch_tms.py --out data/tms_microglia.h5ad
-python src/analyse.py --h5ad data/tms_microglia.h5ad --out results/
+python -m mgc4_ageing.fetch       # writes data/tms_microglia.h5ad and results/mice_summary.csv
+python -m mgc4_ageing.analyse
+python -m mgc4_ageing.followup
+python -m pytest
 ```
 
-The first run downloads the MGI homology report to `data/HOM_MouseHumanSequence.rpt` and reuses it afterwards.
+In an existing environment, `pip install -e ".[dev]"` installs the package with pytest and ruff. The first run of `analyse` or `followup` downloads the MGI homology report to `data/HOM_MouseHumanSequence.rpt` and reuses it afterwards. The tests read a small copy of that report from `tests/fixtures/` and need no network access.
 
-Outputs in `results/`:
+## Method
 
-- `mice_summary.csv`: donor ID, age, sex and cell count for each mouse (written by `fetch_tms.py`)
-- `per_mouse.csv`: mean scores and mg.C4-high fraction for each mouse, by assay
-- `age_tests.csv`: Spearman and OLS age tests across mice, with BH q-values
-- `contamination_check.csv`: per-cell correlation between the mg.C4 score and an oligodendrocyte score built from other genes
-- `age_vs_scores.png`
+The mg.C4 set holds the nine genes the paper names in its main text: PLP1, SOX10, MAPT, SLC24A3, LAT2, CST7, CTSC, DUSP5 and BRF2. PLP1 and SOX10 are oligodendrocyte genes, so an age effect that appears only when they are included could come from oligodendrocyte RNA in the samples. Three further sets help to tell these apart. `mgc4_no_oligo` drops Plp1, Sox10 and Mapt. `oligo_control` scores six oligodendrocyte genes outside the mg.C4 set (Mbp, Mobp, Mog, Mag, Cldn11, Opalin). `dam_core` scores eight core disease-associated microglia genes (Keren-Shaul et al., *Cell* 2017), which overlap the white-matter-associated microglia that Safaiyan et al. (*Neuron* 2021) found to expand with age. The follow-up analysis also uses mg.C4 without Cst7 and Ctsc, and mg.C4 without Cst7, Ctsc, Plp1, Sox10 and Mapt.
 
-## Design
+Human genes are mapped to mouse with the MGI report HOM_MouseHumanSequence.rpt. Its rows are grouped by homology class key, and a human gene is kept only when its class holds exactly one human gene and one mouse gene. Other genes are dropped and logged as not found, one-to-many, many-to-one or many-to-many. All nine mg.C4 genes have 1:1 orthologues.
 
-- **Unit of analysis.** Cells are scored, then averaged per mouse. Age is tested across mice, so thousands of cells from a few animals don't inflate significance. Mice with fewer than 20 cells are excluded, and the run prints how many.
-- **Scoring.** Mean expression of the gene set minus expression-matched control genes (the Seurat/scanpy `score_genes` method, implemented in numpy).
-- **mg.C4-high.** A cell counts as mg.C4-high if its score is above the 95th percentile of the youngest mice in the same assay.
-- **Assays analysed separately.** Different assays are never pooled. The current dataset is Smart-seq2 only.
+Counts are scaled to 10,000 per cell and log1p-transformed. A cell's score for a gene set is the mean expression of the set minus the mean expression of control genes, following Seurat's AddModuleScore and scanpy's score_genes (Tirosh et al., *Science* 2016). Genes are split into 25 bins by mean expression, and up to 50 control genes are drawn, with a fixed seed, from each bin that holds a set gene.
 
-## Orthology
+The mouse is the unit of analysis, so thousands of cells from a few animals do not inflate the sample size. Cell scores are averaged per mouse, and mice with fewer than 20 cells are excluded. None of the 14 mice falls below that limit. A cell counts as mg.C4-high when its score is above the 95th percentile of scores among cells from the 3-month mice of the same assay, and each mouse's mg.C4-high fraction is the share of its cells above that threshold. In the males-only follow-up the threshold comes from 3-month male cells.
 
-`src/orthology.py` maps human genes to mouse with the MGI report `HOM_MouseHumanSequence.rpt`. Rows are grouped by their homology class key, and a human gene is kept only if its class holds exactly one human and one mouse gene. Other genes are dropped with a reason: not found, one-to-many, many-to-one or many-to-many. `genesets.py` builds `MGC4_MOUSE` this way and prints the dropped genes. `MGC4_MOUSE_NO_OLIGO` is that set minus Plp1, Sox10 and Mapt.
+Each per-mouse measure is tested against age with a Spearman correlation and with an ordinary least squares fit of `measure ~ age_months + sex`. Sex is left out of the model when only one sex is present. The tables give the age coefficient per month with its 95% confidence interval and p-value. Benjamini-Hochberg q-values are computed within each table: across the measures in `age_tests.csv`, across the three gene sets in each high-fraction table, and across the tested genes in the per-gene table, separately for Spearman and OLS p-values where both are present. A gene with the same mean in every mouse cannot be ranked and is reported untested.
 
-## Statistics
+The contamination check is the Spearman correlation between the mg.C4 and oligo_control scores across cells. The follow-up also compares mg.C4-high cells with all other cells in each age group, pooling cells across mice, on the dam_core score, the oligo_control score and the fraction of cells with any Plp1 reads.
 
-For each measure, within each assay, across mice:
+## Limitations
 
-- **Spearman** correlation of the per-mouse value with age.
-- **OLS** of the per-mouse value on `age_months + sex` (statsmodels). If only one sex is present, sex is left out and the run says so. The table reports the age coefficient (change per month), its 95% CI and p, and the fitted formula in `ols_model`.
-- **Benjamini-Hochberg FDR** across the measures of each assay, applied separately to the Spearman p-values (`q_spearman`) and the OLS p-values (`q_ols`). The measures share genes and are correlated, so they are not independent tests.
+The mg.C4 set is a proxy. mg.C4 was defined from snATAC-seq, and the paper's full signature is not in its main text. Six of the nine genes (SLC24A3, LAT2, CST7, CTSC, DUSP5, BRF2) are upregulated with disease within mg.C4; they do not mark mg.C4 apart from other microglia.
 
-With 3 age groups and 14 mice, these tests have little power.
+Sox10 and Dusp5 have no reads in any of the 13,130 cells. The nine-gene set therefore scores seven expressed genes, and the reduced set without Cst7, Ctsc, Plp1, Sox10 and Mapt scores three.
 
-## Caveats
+The mg.C4-high cells overlap disease-associated microglia. Cst7 is in both mgc4 and dam_core, and mg.C4-high cells have higher dam_core scores than other cells at every age.
 
-1. **Provisional gene set.** mg.C4 was defined from snATAC-seq, and the gene set here is only the 9 genes named in the paper's text: PLP1, SOX10, MAPT, SLC24A3, LAT2, CST7, CTSC, DUSP5 and BRF2. Six of them (SLC24A3, LAT2, CST7, CTSC, DUSP5, BRF2) are genes upregulated with disease within mg.C4. They are not markers that separate mg.C4 from other microglia. Replace `MGC4_HUMAN` in `src/genesets.py` with the full signature before drawing conclusions.
-2. **Oligodendrocyte contamination.** PLP1 and SOX10 are oligodendrocyte genes. `mgc4_no_oligo` drops them, and `oligo_control` scores other oligodendrocyte genes. An age effect is only credible if it holds in `mgc4_no_oligo` and isn't mirrored by `oligo_control`.
-3. **Shared gene.** Cst7 is in both `mgc4` and `dam_core`, so those two scores are not independent.
-4. **Species.** mg.C4 comes from human tauopathy brains, and the gene set is mapped to mouse orthologues.
-5. **Comparator.** `dam_core` scores core disease-associated microglia genes. These overlap the white-matter-associated microglia that Safaiyan et al. (*Neuron* 2021) found to expand with age.
+All four 24-month mice are male, so age and sex are partly confounded. With 14 mice in three age groups, the tests have little power.
+
+The fraction of cells with any Plp1 reads is much higher in the 3-month mice than in the 18- and 24-month mice, so scores that include Plp1 partly track how much oligodendrocyte RNA each age group's cells carry.
+
+## Outputs
+
+- `results/mice_summary.csv`: donor ID, age, sex and cell count for each mouse.
+- `results/per_mouse.csv`: mean score per gene set and mg.C4-high fraction for each mouse.
+- `results/age_tests.csv`: Spearman and OLS age tests for each per-mouse measure, with q-values.
+- `results/contamination_check.csv`: correlation across cells between the mg.C4 and oligo_control scores.
+- `results/age_vs_scores.png`: per-mouse measures plotted against age.
+- `results/followup_frac_high.csv`: mg.C4-high fraction against age for the full and two reduced gene sets.
+- `results/followup_frac_high_males.csv`: the same tests in males only.
+- `results/followup_per_gene.csv`: per-mouse mean expression of each mg.C4 gene against age.
+- `results/followup_high_vs_other.csv`: mg.C4-high cells against other cells in each age group.
