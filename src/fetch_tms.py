@@ -30,8 +30,10 @@ def main():
 
         ids = ", ".join(f"'{d}'" for d in tms["dataset_id"])
         flt = (
+            # is_primary_data drops the copies of the same cells held in the
+            # "All" Tabula Muris Senis datasets, so no cell is counted twice.
             "cell_type == 'microglial cell' and tissue_general == 'brain' "
-            f"and dataset_id in [{ids}]"
+            f"and is_primary_data == True and dataset_id in [{ids}]"
         )
         adata = cellxgene_census.get_anndata(
             census,
