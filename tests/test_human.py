@@ -1,5 +1,6 @@
 """Reading 10x multiome h5 files and matching GEO metadata barcodes (no network)."""
 
+import gzip
 from pathlib import Path
 
 import h5py
@@ -9,6 +10,8 @@ import pytest
 import scipy.sparse as sp
 
 from mgc4_ageing.human import (
+    METADATA_NAME,
+    find_metadata,
     load_metadata,
     matched_random_sets,
     read_10x_gene_expression,
@@ -137,3 +140,40 @@ def test_matched_random_sets_match_size_and_skip_excluded_genes():
     for draw in draws:
         assert len(draw) == 10
         assert not set(draw) & set(genes[:20])
+
+
+def write_metadata(path: Path) -> None:
+    pd.DataFrame(
+        {
+            "bacrode": ["hcX_AAAC-1"],
+            "orig.ident": ["hcX"],
+            "Gender": ["F"],
+            "subclass": ["Microglia"],
+        }
+    ).to_csv(path, sep="\t", index=False)
+
+
+def test_find_metadata_prefers_gzipped_file(tmp_path: Path):
+    write_metadata(tmp_path / METADATA_NAME)
+    write_metadata(tmp_path / f"{METADATA_NAME}.gz")
+    path = find_metadata(tmp_path)
+    assert path.name == f"{METADATA_NAME}.gz"
+    with gzip.open(path, "rt") as handle:
+        assert handle.readline().startswith("bacrode")
+    assert load_metadata(path)["barcode"].tolist() == ["AAAC-1"]
+
+
+def test_find_metadata_accepts_uncompressed_file(tmp_path: Path):
+    write_metadata(tmp_path / METADATA_NAME)
+    path = find_metadata(tmp_path)
+    assert path.name == METADATA_NAME
+    assert load_metadata(path)["barcode"].tolist() == ["AAAC-1"]
+
+
+def test_find_metadata_names_both_files_when_missing(tmp_path: Path):
+    with pytest.raises(FileNotFoundError) as error:
+        find_metadata(tmp_path)
+    message = str(error.value)
+    assert f"{METADATA_NAME}.gz" in message
+    assert f"or {METADATA_NAME}," in message
+    assert "GSE278576" in message

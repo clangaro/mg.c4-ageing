@@ -10,7 +10,7 @@ The mg.C4 genes come from Supplementary Data 12 of the paper, the file `41467_20
 
 The microglia come from the human hippocampus multiome study of Zemke and colleagues, GEO series GSE278576. It covers 40 neurotypical donors aged 20 to 95, ten in each of the age groups 20-39, 40-59, 60-79 and 80-100, with five men and five women in each group. Its cell metadata holds 295,033 cells with the authors' subclass labels, 15,225 of them in the Microglia subclass. Two kinds of file are needed:
 
-- `GSE278576_hippocampus_RNA_seurat_object_filtered_cells_metadata.tsv` from the GEO series page, copied to `data/human/`.
+- `GSE278576_hippocampus_RNA_seurat_object_filtered_cells_metadata.tsv.gz` from the GEO series page, copied to `data/human/` as downloaded. An uncompressed copy named `GSE278576_hippocampus_RNA_seurat_object_filtered_cells_metadata.tsv` also works; when both are present, the `.tsv.gz` is read.
 - The 40 per-donor files `GSE278576_<donor>_raw_feature_bc_matrix.h5` from the series' supplementary folder. The analysis downloads them to `data/human/h5/` on its first run, about 5 GB in all, and skips any file already there at the size GEO lists.
 
 In the metadata, 22 donors have barcodes of the form `<donor>_deep_<barcode>`, while their h5 files hold the plain barcode. The analysis matches these with the `deep_` tag removed, keeps the tag as the donor's library tag, and stops if any metadata cell is missing from its donor's file.
@@ -24,7 +24,7 @@ conda env create -f environment.yml        # installs the package with pytest an
 conda activate mgc4-ageing
 cp ~/Downloads/41467_2026_73007_MOESM2_ESM.xlsx data/
 mkdir -p data/human
-cp ~/Downloads/GSE278576_hippocampus_RNA_seurat_object_filtered_cells_metadata.tsv data/human/
+cp ~/Downloads/GSE278576_hippocampus_RNA_seurat_object_filtered_cells_metadata.tsv.gz data/human/
 python -m mgc4_ageing.human                 # downloads the h5 files if needed and writes results/human/
 python -m pytest
 ```

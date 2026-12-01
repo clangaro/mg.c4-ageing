@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 GEO_SUPPLEMENTARY_URL = "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE278nnn/GSE278576/suppl"
 HUMAN_DIR = DATA_DIR / "human"
 METADATA_NAME = "GSE278576_hippocampus_RNA_seurat_object_filtered_cells_metadata.tsv"
+# GEO serves the metadata gzipped; an uncompressed copy is also accepted.
+METADATA_NAMES = [f"{METADATA_NAME}.gz", METADATA_NAME]
+GEO_SERIES_URL = "https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE278576"
 H5_NAME = "GSE278576_{donor}_raw_feature_bc_matrix.h5"
 GENE_EXPRESSION = "Gene Expression"
 ASSAY = "10x multiome"
@@ -61,6 +64,24 @@ DOWNSAMPLING_PERCENTILE = 10
 DOWNSAMPLING_SEED = 0
 N_RANDOM_SETS = 100
 RANDOM_SET_SEED = 0
+
+
+def find_metadata(human_dir: Path = HUMAN_DIR) -> Path:
+    """Return the metadata file in human_dir, preferring the .tsv.gz served by GEO.
+
+    Raises
+    ------
+    FileNotFoundError
+        If neither the .tsv.gz nor the .tsv is present.
+    """
+    for name in METADATA_NAMES:
+        path = Path(human_dir) / name
+        if path.exists():
+            return path
+    raise FileNotFoundError(
+        f"no cell metadata in {human_dir}: expected {' or '.join(METADATA_NAMES)}, "
+        f"from GEO series GSE278576 ({GEO_SERIES_URL})"
+    )
 
 
 def load_metadata(path: Path) -> pd.DataFrame:
@@ -449,7 +470,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="score human hippocampal microglia (gse278576) for the mg.c4 signature"
     )
-    parser.add_argument("--metadata", default=str(HUMAN_DIR / METADATA_NAME))
+    parser.add_argument(
+        "--metadata",
+        help=f"cell metadata (.tsv.gz or .tsv); default: found in {HUMAN_DIR}",
+    )
     parser.add_argument("--h5-dir", default=str(HUMAN_DIR / "h5"))
     parser.add_argument("--signature-xlsx", default=str(SUPPLEMENTARY_XLSX))
     parser.add_argument("--out", default="results/human")
@@ -459,7 +483,12 @@ def main() -> None:
     pd.set_option("display.width", 200)
     table_format = {"float_format": lambda value: f"{value:.3g}", "index": False}
 
-    metadata = load_metadata(Path(args.metadata))
+    try:
+        metadata_path = Path(args.metadata) if args.metadata else find_metadata()
+    except FileNotFoundError as error:
+        raise SystemExit(str(error)) from None
+    logger.info(f"metadata: {metadata_path}")
+    metadata = load_metadata(metadata_path)
     logger.info(f"metadata: {len(metadata)} cells from {metadata['donor_id'].nunique()} donors")
     tagged = sorted(metadata.loc[metadata["library_tag"] != "", "donor_id"].unique())
     logger.info(
