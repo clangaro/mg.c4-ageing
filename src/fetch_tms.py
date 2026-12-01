@@ -16,7 +16,7 @@ import cellxgene_census
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="data/tms_microglia.h5ad")
-    ap.add_argument("--census-version", default="stable")
+    ap.add_argument("--census-version", default="2025-11-08")
     args = ap.parse_args()
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
 

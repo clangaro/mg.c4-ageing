@@ -2,7 +2,7 @@
 
 Tests whether an mg.C4-like microglial state, described in human tauopathy brains by Han, Rexach and colleagues (*Nat Commun* 2026, doi:10.1038/s41467-026-73007-1), expands with normal ageing in the mouse brain.
 
-The original cohort was age-matched, so the question could not be tested there. This repo scores brain microglia from Tabula Muris Senis (3 to 30 months) against the mg.C4 genes and asks whether the score, or the share of mg.C4-high cells, rises with age across mice.
+The original cohort was age-matched, so the question could not be tested there. This repo scores brain microglia from Tabula Muris Senis (Brain myeloid cells, Smart-seq2) against the mg.C4 genes and asks whether the score, or the share of mg.C4-high cells, rises with age across mice.
 
 ## Run
 
