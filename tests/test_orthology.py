@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from mgc4_ageing import orthology
-from mgc4_ageing.genesets import load_gene_sets
 from mgc4_ageing.orthology import map_human_to_mouse
+from mgc4_ageing.proxy import load_proxy_gene_sets
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -23,12 +23,12 @@ def test_map_human_to_mouse():
     }
 
 
-def test_load_gene_sets_uses_cached_report(monkeypatch: pytest.MonkeyPatch):
+def test_load_proxy_gene_sets_uses_cached_report(monkeypatch: pytest.MonkeyPatch):
     def no_download(*args, **kwargs):
         raise AssertionError("tried to download the MGI report")
 
     monkeypatch.setattr(orthology.urllib.request, "urlretrieve", no_download)
-    gene_sets = load_gene_sets(FIXTURES / "mgi")
+    gene_sets = load_proxy_gene_sets(FIXTURES / "mgi")
     assert len(gene_sets["mgc4"]) == 9
     assert gene_sets["mgc4_no_oligo"] == ["Slc24a3", "Lat2", "Cst7", "Ctsc", "Dusp5", "Brf2"]
     assert gene_sets["mgc4_plus_sort1"] == [*gene_sets["mgc4"], "Sort1"]

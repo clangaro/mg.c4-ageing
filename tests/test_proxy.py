@@ -1,24 +1,22 @@
-"""Pipeline checks on synthetic counts with a planted age effect in mg.C4 genes."""
+"""Checks of the 9-gene proxy pipeline on synthetic counts with a planted age effect."""
 
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pytest
 
-from mgc4_ageing.analyse import (
-    ANALYSED_SETS,
-    add_age,
+from mgc4_ageing.ages import add_age
+from mgc4_ageing.agetests import run_age_tests
+from mgc4_ageing.proxy import (
+    SCORED_SETS,
     contamination_check,
-    parse_age_months,
-    run_age_tests,
-    score_cells,
+    load_proxy_gene_sets,
     summarise_by_mouse,
 )
-from mgc4_ageing.genesets import load_gene_sets
+from mgc4_ageing.score import score_cells
 
-ALL_GENE_SETS = load_gene_sets(Path(__file__).parent / "fixtures" / "mgi")
-GENE_SETS = {name: ALL_GENE_SETS[name] for name in ANALYSED_SETS}
+ALL_GENE_SETS = load_proxy_gene_sets(Path(__file__).parent / "fixtures" / "mgi")
+GENE_SETS = {name: ALL_GENE_SETS[name] for name in SCORED_SETS}
 MEASURES = [*GENE_SETS, "frac_mgc4_high"]
 AGES = [3, 18, 24]
 MICE_PER_AGE = 4
@@ -63,24 +61,6 @@ def run_pipeline(effect: float) -> tuple[pd.DataFrame, pd.DataFrame]:
     per_mouse, cells = summarise_by_mouse(obs, scores)
     age_tests = run_age_tests(per_mouse, MEASURES).set_index("measure")
     return age_tests, contamination_check(cells)
-
-
-def test_parse_age_months():
-    assert parse_age_months("24_58_M", "20-month-old stage and over") == 24.0
-    assert parse_age_months("3_56_F", "3-month-old stage") == 3.0
-
-
-@pytest.mark.parametrize(
-    ("donor_id", "stage"),
-    [
-        ("18_45_M", "3-month-old stage"),
-        ("m3", "3-month-old stage"),
-        ("3_8_M", "3 month-old stage"),
-    ],
-)
-def test_parse_age_months_rejects(donor_id: str, stage: str):
-    with pytest.raises(ValueError):
-        parse_age_months(donor_id, stage)
 
 
 def test_detects_planted_effect():

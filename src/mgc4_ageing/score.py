@@ -4,10 +4,14 @@ A cell's score is the mean expression of the set minus the mean expression of
 control genes drawn from the same expression bins (Tirosh et al., Science 2016).
 """
 
+import logging
 from collections.abc import Sequence
 
 import numpy as np
+import pandas as pd
 import scipy.sparse as sp
+
+logger = logging.getLogger(__name__)
 
 
 def log_normalise(X: np.ndarray | sp.spmatrix, target_sum: float = 1e4) -> sp.csr_matrix:
@@ -81,3 +85,30 @@ def score_genes(
     else:
         control_mean = 0.0
     return set_mean - control_mean, used
+
+
+def score_cells(
+    counts: np.ndarray | sp.spmatrix,
+    var_names: Sequence[str],
+    gene_sets: dict[str, list[str]],
+    seed: int = 0,
+) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    """Log-normalise raw counts and score every cell for each gene set.
+
+    Returns
+    -------
+    scores : pd.DataFrame
+        One column per scored gene set. Sets with no genes in the data are left out.
+    genes_used : dict
+        Gene set name to the genes found in var_names.
+    """
+    normalised = log_normalise(counts)
+    present = set(var_names)
+    scores, genes_used = {}, {}
+    for name, genes in gene_sets.items():
+        if not any(gene in present for gene in genes):
+            logger.warning(f"{name}: no genes present in the data, not scored")
+            genes_used[name] = []
+            continue
+        scores[name], genes_used[name] = score_genes(normalised, var_names, genes, seed=seed)
+    return pd.DataFrame(scores), genes_used

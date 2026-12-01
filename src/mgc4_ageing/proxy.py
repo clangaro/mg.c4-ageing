@@ -1,13 +1,10 @@
-"""Follow-up analyses of the mg.C4-high fraction.
+"""Earlier analyses with the 9-gene mg.C4 proxy.
+
+The proxy holds the nine genes named in the main text of Han, Rexach et al. 2026,
+mapped to mouse through 1:1 MGI orthologues, with SORT1 added in two further sets.
 
 Usage:
-    python -m mgc4_ageing.followup --h5ad data/tms_microglia.h5ad --out results/
-
-Tests the per-mouse mg.C4-high fraction against age for the full mg.C4 set and
-two reduced sets, in all mice and in males only; tests each mg.C4 gene against
-age; and compares mg.C4-high cells with the remaining cells within each age group.
-The same high-fraction and high-cell comparisons are repeated for the sets that
-add SORT1 (mgc4_plus_sort1, mgc4_direct), with Sort1 expression against age.
+    python -m mgc4_ageing.proxy --h5ad data/tms_microglia.h5ad --out results/proxy/
 """
 
 import argparse
@@ -22,14 +19,151 @@ import scipy.sparse as sp
 from scipy import stats
 from statsmodels.stats.multitest import multipletests
 
-from mgc4_ageing.analyse import HIGH_SCORE_QUANTILE, MIN_CELLS, add_age, ols_age, score_cells
-from mgc4_ageing.genesets import OLIGODENDROCYTE_GENES_IN_MGC4, load_gene_sets
-from mgc4_ageing.score import log_normalise
+from mgc4_ageing.ages import add_age
+from mgc4_ageing.agetests import HIGH_SCORE_QUANTILE, MIN_CELLS, high_flags, ols_age, run_age_tests
+from mgc4_ageing.genesets import DAM_CORE, DATA_DIR
+from mgc4_ageing.orthology import fetch_mgi_report, map_human_to_mouse
+from mgc4_ageing.score import log_normalise, score_cells
 
 logger = logging.getLogger(__name__)
 
+SCORED_SETS = ["mgc4", "mgc4_no_oligo", "oligo_control", "dam_core"]
+PLOT_MEASURES = ["frac_mgc4_high", "mgc4", "mgc4_no_oligo", "oligo_control", "dam_core"]
 GENES_SHARED_WITH_DAM = {"Cst7", "Ctsc"}
 SORT1_SETS = ["mgc4_plus_sort1", "mgc4_direct"]
+
+# The nine mg.C4 genes named in the main text of Han, Rexach et al. 2026. The last six
+# are the genes most upregulated in disease in disease-associated microglial states
+# such as mg.C4 (Supplementary Fig. 10B).
+MGC4_HUMAN = [
+    "PLP1",
+    "SOX10",
+    "MAPT",
+    "SLC24A3",
+    "LAT2",
+    "CST7",
+    "CTSC",
+    "DUSP5",
+    "BRF2",
+]
+
+# Genes the paper ties to mg.C4 directly. SORT1 is named as an mg.C4 marker peak in
+# the Fig. 4J caption.
+MGC4_DIRECT_HUMAN = ["PLP1", "SOX10", "MAPT", "SORT1"]
+
+OLIGODENDROCYTE_GENES_IN_MGC4 = {"Plp1", "Sox10", "Mapt"}
+
+# Oligodendrocyte genes outside the mg.C4 set.
+OLIGO_CONTROL = ["Mbp", "Mobp", "Mog", "Mag", "Cldn11", "Opalin"]
+
+
+def load_proxy_gene_sets(cache_dir: Path = DATA_DIR) -> dict[str, list[str]]:
+    """Build the proxy gene sets, mapping the human mg.C4 genes through 1:1 MGI orthologues.
+
+    Parameters
+    ----------
+    cache_dir
+        Directory holding the MGI homology report. The report is downloaded
+        there if it is missing.
+
+    Returns
+    -------
+    dict
+        Gene set name (mgc4, mgc4_no_oligo, oligo_control, dam_core, mgc4_plus_sort1,
+        mgc4_direct) to mouse symbols.
+    """
+    human_genes = list(dict.fromkeys(MGC4_HUMAN + MGC4_DIRECT_HUMAN))
+    mapping, dropped = map_human_to_mouse(human_genes, fetch_mgi_report(cache_dir))
+    dropped_text = ", ".join(f"{gene} ({reason})" for gene, reason in dropped) or "none"
+    logger.info(
+        f"proxy orthologues: {len(mapping)} of {len(human_genes)} mapped, dropped {dropped_text}"
+    )
+    sort1 = mapping.get("SORT1")
+    logger.info(f"SORT1: mapped to {sort1}" if sort1 else "SORT1: not mapped")
+    mgc4 = [mapping[gene] for gene in MGC4_HUMAN if gene in mapping]
+    mgc4_direct = [mapping[gene] for gene in MGC4_DIRECT_HUMAN if gene in mapping]
+    return {
+        "mgc4": mgc4,
+        "mgc4_no_oligo": [gene for gene in mgc4 if gene not in OLIGODENDROCYTE_GENES_IN_MGC4],
+        "oligo_control": list(OLIGO_CONTROL),
+        "dam_core": list(DAM_CORE),
+        "mgc4_plus_sort1": list(dict.fromkeys(mgc4 + mgc4_direct)),
+        "mgc4_direct": mgc4_direct,
+    }
+
+
+def summarise_by_mouse(
+    obs: pd.DataFrame, scores: pd.DataFrame, high_quantile: float = HIGH_SCORE_QUANTILE
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Average cell scores per mouse and count the fraction of mg.C4-high cells.
+
+    A cell is mg.C4-high when its mgc4 score is above the high_quantile quantile of
+    mgc4 scores among cells from the youngest mice of the same assay.
+
+    Returns
+    -------
+    per_mouse : pd.DataFrame
+        One row per assay and mouse: mean score per gene set, frac_mgc4_high,
+        age_months, sex and n_cells.
+    cells : pd.DataFrame
+        Cell metadata, scores and the mgc4_high flag.
+    """
+    cells = pd.concat([obs.reset_index(drop=True), scores.reset_index(drop=True)], axis=1)
+    cells["mgc4_high"] = False
+    for _, assay_cells in cells.groupby("assay", observed=True):
+        youngest = assay_cells["age_months"].min()
+        young_scores = assay_cells.loc[assay_cells["age_months"] == youngest, "mgc4"]
+        threshold = young_scores.quantile(high_quantile)
+        cells.loc[assay_cells.index, "mgc4_high"] = assay_cells["mgc4"] > threshold
+    aggregation = {column: "mean" for column in scores.columns}
+    aggregation.update(mgc4_high="mean", age_months="first", sex="first")
+    by_mouse = cells.groupby(["assay", "donor_id"], observed=True)
+    per_mouse = by_mouse.agg(aggregation)
+    per_mouse["n_cells"] = by_mouse.size()
+    per_mouse = per_mouse.rename(columns={"mgc4_high": "frac_mgc4_high"}).reset_index()
+    return per_mouse, cells
+
+
+def shared_genes(gene_sets: dict[str, list[str]], first: str, second: str) -> list[str]:
+    return sorted(set(gene_sets[first]) & set(gene_sets[second]))
+
+
+def contamination_check(cells: pd.DataFrame) -> pd.DataFrame:
+    """Spearman correlation across cells between the mgc4 and oligo_control scores."""
+    rows = []
+    for assay, assay_cells in cells.groupby("assay", observed=True):
+        if "oligo_control" in assay_cells:
+            rho, p = stats.spearmanr(assay_cells["mgc4"], assay_cells["oligo_control"])
+            rows.append(
+                {"assay": assay, "rho_mgc4_vs_oligo": rho, "p": p, "n_cells": len(assay_cells)}
+            )
+    return pd.DataFrame(rows)
+
+
+def plot(per_mouse: pd.DataFrame, out_dir: Path) -> None:
+    """Scatter per-mouse measures against age, one row of panels per assay."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    measures = [measure for measure in PLOT_MEASURES if measure in per_mouse]
+    assays = list(per_mouse["assay"].unique())
+    fig, axes = plt.subplots(
+        len(assays),
+        len(measures),
+        figsize=(3 * len(measures), 2.8 * len(assays)),
+        squeeze=False,
+    )
+    for row, assay in enumerate(assays):
+        assay_mice = per_mouse[per_mouse["assay"] == assay]
+        for column, measure in enumerate(measures):
+            ax = axes[row, column]
+            ax.scatter(assay_mice["age_months"], assay_mice[measure], s=18, color="#3b6ea5")
+            ax.set_xlabel("age (months)")
+            ax.set_title(f"{measure}\n{assay}", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out_dir / "age_vs_scores.png", dpi=150)
 
 
 def high_score_sets(mgc4: Sequence[str]) -> dict[str, list[str]]:
@@ -43,19 +177,6 @@ def high_score_sets(mgc4: Sequence[str]) -> dict[str, list[str]]:
             gene for gene in without_shared if gene not in OLIGODENDROCYTE_GENES_IN_MGC4
         ],
     }
-
-
-def high_flags(
-    cells: pd.DataFrame, set_names: Sequence[str], high_quantile: float = HIGH_SCORE_QUANTILE
-) -> pd.DataFrame:
-    """Flag cells scoring above the high_quantile quantile of the youngest cells, per set."""
-    youngest = cells["age_months"] == cells["age_months"].min()
-    return pd.DataFrame(
-        {
-            name: cells[name] > cells.loc[youngest, name].quantile(high_quantile)
-            for name in set_names
-        }
-    )
 
 
 def high_fraction_tests(
@@ -179,17 +300,34 @@ def expressed_genes(
     return [gene for gene, total in zip(present, totals, strict=True) if total > 0]
 
 
-def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--h5ad", default="data/tms_microglia.h5ad")
-    parser.add_argument("--out", default="results")
-    args = parser.parse_args()
-    out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
+def run_scores(adata: anndata.AnnData, all_gene_sets: dict[str, list[str]], out_dir: Path) -> None:
+    """Score the proxy sets, test them against age and check oligodendrocyte contamination."""
+    gene_sets = {name: genes for name, genes in all_gene_sets.items() if name in SCORED_SETS}
+    obs = adata.obs[["donor_id", "development_stage", "sex", "assay"]].copy()
+    obs["assay"] = obs["assay"].astype(str)
+    obs["donor_id"] = obs["donor_id"].astype(str)
+    obs = add_age(obs)
 
-    gene_sets = load_gene_sets()
-    adata = anndata.read_h5ad(args.h5ad)
+    scores, genes_used = score_cells(adata.X, adata.var_names, gene_sets, seed=0)
+    for name, genes in genes_used.items():
+        logger.info(f"{name}: {len(genes)} genes used: {genes}")
+    per_mouse, cells = summarise_by_mouse(obs, scores)
+    age_tests = run_age_tests(per_mouse, [*scores.columns, "frac_mgc4_high"])
+    contamination = contamination_check(cells)
+
+    per_mouse.to_csv(out_dir / "per_mouse.csv", index=False)
+    age_tests.to_csv(out_dir / "age_tests.csv", index=False)
+    contamination.to_csv(out_dir / "contamination_check.csv", index=False)
+    plot(per_mouse, out_dir)
+    overlap = shared_genes(gene_sets, "mgc4", "dam_core")
+    if overlap:
+        logger.info(f"shared by mgc4 and dam_core: {', '.join(overlap)}")
+    print(age_tests.to_string(index=False))
+    print(contamination.to_string(index=False))
+
+
+def run_followup(adata: anndata.AnnData, gene_sets: dict[str, list[str]], out_dir: Path) -> None:
+    """Test the proxy high-cell fractions and genes against age, and describe the high cells."""
     if adata.obs["assay"].nunique() != 1:
         raise SystemExit(f"expected one assay, found {adata.obs['assay'].nunique()}")
     cells = add_age(adata.obs[["donor_id", "development_stage", "sex"]].astype(str).copy())
@@ -265,6 +403,21 @@ def main() -> None:
     direct_vs_other.to_csv(out_dir / "followup_sort1_direct_high_vs_other.csv", index=False)
     print("\nmgc4_direct-high cells vs other cells per age group")
     print(direct_vs_other.to_string(**table_format))
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(description="run the earlier 9-gene mg.c4 proxy analyses")
+    parser.add_argument("--h5ad", default="data/tms_microglia.h5ad")
+    parser.add_argument("--out", default="results/proxy")
+    args = parser.parse_args()
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    gene_sets = load_proxy_gene_sets()
+    adata = anndata.read_h5ad(args.h5ad)
+    run_scores(adata, gene_sets, out_dir)
+    run_followup(adata, gene_sets, out_dir)
 
 
 if __name__ == "__main__":
