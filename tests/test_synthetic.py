@@ -61,6 +61,20 @@ def test_detects_planted_effect():
     assert t.loc["mgc4_no_oligo", "spearman_rho"] > 0.7
     assert t.loc["frac_mgc4_high", "spearman_rho"] > 0.7
     assert abs(t.loc["oligo_control", "spearman_rho"]) < 0.6
+    assert t.loc["mgc4_no_oligo", "age_ci_low"] > 0
+    assert t.loc["mgc4_no_oligo", "q_ols"] < 0.05
+    assert (t["q_ols"] >= t["p_ols"]).all() and (t["q_spearman"] >= t["p_spearman"]).all()
+
+
+def test_exclusion_and_sex_covariate():
+    X, genes, obs = make_data(0.25)
+    scores, _ = score_cells(X, genes)
+    mice, _ = per_mouse(obs, scores)
+    mice.loc[mice.index[::2], "sex"] = "female"
+    mice.loc[0, "n_cells"] = 5
+    t = age_tests(mice)
+    assert (t["n_mice"] == len(mice) - 1).all()
+    assert t["ols_model"].str.contains("C(sex)", regex=False).all()
 
 
 def test_null_is_flat():
@@ -71,6 +85,7 @@ def test_null_is_flat():
 if __name__ == "__main__":
     test_parse_age_months()
     test_detects_planted_effect()
+    test_exclusion_and_sex_covariate()
     test_null_is_flat()
-    print(run(0.25)[0][["n_mice", "spearman_rho", "p"]])
+    print(run(0.25)[0][["n_mice", "spearman_rho", "q_spearman", "age_coef", "p_ols", "q_ols"]])
     print("ok")

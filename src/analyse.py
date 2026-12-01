@@ -77,17 +77,57 @@ def per_mouse(obs, scores, high_q=0.95):
     return g.rename(columns={"mgc4_high": "frac_mgc4_high"}).reset_index(), df
 
 
+def ols_age(sub, col):
+    """OLS of a per-mouse measure on age (+ sex when both sexes are present).
+
+    Returns (formula, age coefficient, 95% CI low, high, p)."""
+    import statsmodels.formula.api as smf
+
+    # Plain strings: a Census categorical keeps unused levels, which would add
+    # all-zero columns to the design matrix.
+    sub = sub.assign(sex=sub["sex"].astype(str))
+    formula = f"{col} ~ age_months" + (" + C(sex)" if sub["sex"].nunique() > 1 else "")
+    fit = smf.ols(formula, data=sub).fit()
+    lo, hi = fit.conf_int().loc["age_months"]
+    return formula, fit.params["age_months"], lo, hi, fit.pvalues["age_months"]
+
+
 def age_tests(mice, min_cells=20):
+    """Per assay and measure: Spearman rho and OLS age coefficient across mice,
+    with Benjamini-Hochberg q-values across the measures of each assay."""
+    from statsmodels.stats.multitest import multipletests
+
+    small = mice["n_cells"] < min_cells
+    print(f"excluded {int(small.sum())} of {len(mice)} mice with fewer than {min_cells} cells"
+          + (": " + ", ".join(mice.loc[small, "donor_id"]) if small.any() else ""))
     rows = []
-    for assay, sub in mice[mice["n_cells"] >= min_cells].groupby("assay"):
+    for assay, sub in mice[~small].groupby("assay"):
+        if sub["age_months"].nunique() < 2:
+            continue
+        if sub["sex"].nunique() < 2:
+            print(f"{assay}: only one sex present ({sub['sex'].iloc[0]}), OLS fitted without sex")
+        block = []
         for col in [c for c in sub.columns if c in GENE_SETS or c == "frac_mgc4_high"]:
-            if sub["age_months"].nunique() < 2:
-                continue
             rho, p = stats.spearmanr(sub["age_months"], sub[col])
-            rows.append(dict(assay=assay, measure=col, n_mice=len(sub),
-                             ages=",".join(str(int(a)) for a in sorted(sub["age_months"].unique())),
-                             spearman_rho=rho, p=p))
-    return pd.DataFrame(rows)
+            formula, coef, lo, hi, p_ols = ols_age(sub, col)
+            block.append(dict(assay=assay, measure=col, n_mice=len(sub),
+                              ages=",".join(str(int(a)) for a in sorted(sub["age_months"].unique())),
+                              spearman_rho=rho, p_spearman=p,
+                              ols_model=formula, age_coef=coef, age_ci_low=lo, age_ci_high=hi,
+                              p_ols=p_ols))
+        block = pd.DataFrame(block)
+        block["q_spearman"] = multipletests(block["p_spearman"], method="fdr_bh")[1]
+        block["q_ols"] = multipletests(block["p_ols"], method="fdr_bh")[1]
+        rows.append(block)
+    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
+
+
+def shared_genes_note(gene_sets=GENE_SETS, a="mgc4", b="dam_core"):
+    shared = sorted(set(gene_sets[a]) & set(gene_sets[b]))
+    if shared:
+        return (f"note: {', '.join(shared)} appear(s) in both {a} and {b}, "
+                "so these two scores are not independent")
+    return f"note: {a} and {b} share no genes"
 
 
 def contamination_check(cells):
@@ -147,6 +187,7 @@ def main():
     tests.to_csv(os.path.join(args.out, "age_tests.csv"), index=False)
     contam.to_csv(os.path.join(args.out, "contamination_check.csv"), index=False)
     plot(mice, args.out)
+    print(shared_genes_note())
     print(tests.to_string(index=False))
     print(contam.to_string(index=False))
 
