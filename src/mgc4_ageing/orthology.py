@@ -5,80 +5,89 @@ homology classes by a class key. A human gene is mapped only when its class
 holds exactly one human gene and exactly one mouse gene (1:1 orthology).
 """
 
-import os
+import logging
 import urllib.request
 from collections import defaultdict
+from collections.abc import Iterable
+from pathlib import Path
 
 import pandas as pd
 
+logger = logging.getLogger(__name__)
+
 MGI_URL = "https://www.informatics.jax.org/downloads/reports/HOM_MouseHumanSequence.rpt"
-DEFAULT_PATH = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "HOM_MouseHumanSequence.rpt"))
-HUMAN_TAXON, MOUSE_TAXON = "9606", "10090"
+MGI_REPORT_NAME = "HOM_MouseHumanSequence.rpt"
+HUMAN_TAXON = "9606"
+MOUSE_TAXON = "10090"
 
 
-def ensure_report(path=DEFAULT_PATH, url=MGI_URL):
+def fetch_mgi_report(cache_dir: Path, url: str = MGI_URL) -> Path:
     """Download the MGI report to path unless it is already there."""
-    if not os.path.exists(path):
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        tmp = path + ".part"
-        print(f"downloading {url} -> {path}")
-        urllib.request.urlretrieve(url, tmp)
-        os.replace(tmp, path)
-    return path
+    report_path = Path(cache_dir) / MGI_REPORT_NAME
+    if not report_path.exists():
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        partial_path = report_path.with_name(f"{report_path.name}.part")
+        logger.info(f"downloading {url} -> {report_path}")
+        urllib.request.urlretrieve(url, partial_path)
+        partial_path.replace(report_path)
+    return report_path
 
 
-def _column(columns, *needles):
+def _find_column(columns: Iterable[str], *needles: str) -> str:
     """The one header column whose lower-cased name contains all needles."""
-    hits = [c for c in columns if all(n in c.lower() for n in needles)]
+    columns = list(columns)
+    hits = [column for column in columns if all(n in column.lower() for n in needles)]
     if len(hits) != 1:
-        raise ValueError(f"expected one column matching {needles}, found {hits} in {list(columns)}")
+        raise ValueError(f"expected one column matching {needles}, found {hits} in {columns}")
     return hits[0]
 
 
-def load_report(path):
+def load_report(report_path: Path) -> pd.DataFrame:
     """Report as a frame with columns class_key, taxon, symbol."""
-    df = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
-    cols = {
-        "class_key": _column(df.columns, "class key"),
-        "taxon": _column(df.columns, "taxon"),
-        "symbol": next(c for c in df.columns if c.strip().lower() == "symbol"),
+    report = pd.read_csv(report_path, sep="\t", dtype=str, keep_default_na=False)
+    columns = {
+        "class_key": _find_column(report.columns, "class key"),
+        "taxon": _find_column(report.columns, "taxon"),
+        "symbol": next(c for c in report.columns if c.strip().lower() == "symbol"),
     }
-    return df[list(cols.values())].set_axis(list(cols), axis=1)
+    return report[list(columns.values())].set_axis(list(columns), axis=1)
 
 
-def map_human_to_mouse(symbols, path=None):
+def map_human_to_mouse(
+    symbols: Iterable[str], report_path: Path
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
     """Map human symbols to mouse symbols using 1:1 MGI homology classes.
 
     Returns (mapping, dropped): mapping is {human: mouse}; dropped is a list of
     (human, reason) with reason one of 'not found', 'one-to-many',
     'many-to-one' or 'many-to-many'.
     """
-    df = load_report(path or ensure_report())
-    classes = defaultdict(lambda: {HUMAN_TAXON: set(), MOUSE_TAXON: set()})
-    human_classes = defaultdict(set)
-    for key, taxon, sym in df.itertuples(index=False):
+    report = load_report(report_path)
+    homology_classes = defaultdict(lambda: {HUMAN_TAXON: set(), MOUSE_TAXON: set()})
+    classes_of_human_gene = defaultdict(set)
+    for class_key, taxon, symbol in report.itertuples(index=False):
         if taxon in (HUMAN_TAXON, MOUSE_TAXON):
-            classes[key][taxon].add(sym)
+            homology_classes[class_key][taxon].add(symbol)
             if taxon == HUMAN_TAXON:
-                human_classes[sym].add(key)
+                classes_of_human_gene[symbol].add(class_key)
 
     mapping, dropped = {}, []
-    for h in symbols:
-        keys = human_classes.get(h, set())
-        if len(keys) != 1:
+    for human in symbols:
+        class_keys = classes_of_human_gene.get(human, set())
+        if len(class_keys) != 1:
             # Absent from the report, or listed in several classes.
-            dropped.append((h, "not found" if not keys else "many-to-many"))
+            dropped.append((human, "not found" if not class_keys else "many-to-many"))
             continue
-        c = classes[next(iter(keys))]
-        n_h, n_m = len(c[HUMAN_TAXON]), len(c[MOUSE_TAXON])
-        if n_m == 0:
-            dropped.append((h, "not found"))
-        elif n_h == 1 and n_m == 1:
-            mapping[h] = next(iter(c[MOUSE_TAXON]))
-        elif n_h == 1:
-            dropped.append((h, "one-to-many"))
-        elif n_m == 1:
-            dropped.append((h, "many-to-one"))
+        members = homology_classes[next(iter(class_keys))]
+        n_human, n_mouse = len(members[HUMAN_TAXON]), len(members[MOUSE_TAXON])
+        if n_mouse == 0:
+            dropped.append((human, "not found"))
+        elif n_human == 1 and n_mouse == 1:
+            mapping[human] = next(iter(members[MOUSE_TAXON]))
+        elif n_human == 1:
+            dropped.append((human, "one-to-many"))
+        elif n_mouse == 1:
+            dropped.append((human, "many-to-one"))
         else:
-            dropped.append((h, "many-to-many"))
+            dropped.append((human, "many-to-many"))
     return mapping, dropped

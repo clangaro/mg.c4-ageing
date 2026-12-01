@@ -2,48 +2,60 @@
 score_genes method (mean expression of the set minus the mean of
 expression-matched control genes)."""
 
+from collections.abc import Sequence
+
 import numpy as np
 import scipy.sparse as sp
 
 
-def log_normalise(X, target_sum=1e4):
+def log_normalise(X: np.ndarray | sp.spmatrix, target_sum: float = 1e4) -> sp.csr_matrix:
     """Library-size normalisation followed by log1p. Accepts dense or CSR."""
     X = sp.csr_matrix(X, dtype=np.float64)
-    totals = np.asarray(X.sum(axis=1)).ravel()
-    totals[totals == 0] = 1.0
-    X = sp.diags(target_sum / totals) @ X
+    library_sizes = np.asarray(X.sum(axis=1)).ravel()
+    library_sizes[library_sizes == 0] = 1.0
+    X = sp.diags(target_sum / library_sizes) @ X
     X.data = np.log1p(X.data)
     return X.tocsr()
 
 
-def score_genes(X, var_names, gene_list, n_bins=25, ctrl_size=50, seed=0):
+def score_genes(
+    X: np.ndarray | sp.spmatrix,
+    var_names: Sequence[str],
+    gene_list: Sequence[str],
+    n_bins: int = 25,
+    ctrl_size: int = 50,
+    seed: int = 0,
+) -> tuple[np.ndarray, list[str]]:
     """Per-cell score for gene_list. X: cells x genes, log-normalised.
 
     Returns (scores, genes_used). Genes not in var_names are dropped.
     """
     rng = np.random.default_rng(seed)
     var_names = np.asarray(var_names)
-    idx = {g: i for i, g in enumerate(var_names)}
-    used = [g for g in gene_list if g in idx]
+    column_of = {gene: i for i, gene in enumerate(var_names)}
+    used = [gene for gene in gene_list if gene in column_of]
     if not used:
         raise ValueError("none of the genes are present in the data")
-    gene_idx = np.array([idx[g] for g in used])
+    set_columns = np.array([column_of[gene] for gene in used])
 
     X = sp.csr_matrix(X)
-    means = np.asarray(X.mean(axis=0)).ravel()
-    order = np.argsort(means, kind="stable")
-    bins = np.empty(len(means), dtype=int)
-    bins[order] = np.arange(len(means)) * n_bins // len(means)
+    gene_means = np.asarray(X.mean(axis=0)).ravel()
+    order = np.argsort(gene_means, kind="stable")
+    expression_bin = np.empty(len(gene_means), dtype=int)
+    expression_bin[order] = np.arange(len(gene_means)) * n_bins // len(gene_means)
 
-    in_set = np.zeros(len(means), dtype=bool)
-    in_set[gene_idx] = True
-    ctrl = set()
-    for b in np.unique(bins[gene_idx]):
-        pool = np.where((bins == b) & ~in_set)[0]
+    in_set = np.zeros(len(gene_means), dtype=bool)
+    in_set[set_columns] = True
+    control_columns = set()
+    for bin_id in np.unique(expression_bin[set_columns]):
+        pool = np.where((expression_bin == bin_id) & ~in_set)[0]
         if len(pool):
-            ctrl.update(rng.choice(pool, size=min(ctrl_size, len(pool)), replace=False))
-    ctrl = np.array(sorted(ctrl))
+            control_columns.update(rng.choice(pool, size=min(ctrl_size, len(pool)), replace=False))
+    control_columns = np.array(sorted(control_columns))
 
-    set_mean = np.asarray(X[:, gene_idx].mean(axis=1)).ravel()
-    ctrl_mean = np.asarray(X[:, ctrl].mean(axis=1)).ravel() if len(ctrl) else 0.0
-    return set_mean - ctrl_mean, used
+    set_mean = np.asarray(X[:, set_columns].mean(axis=1)).ravel()
+    if len(control_columns):
+        control_mean = np.asarray(X[:, control_columns].mean(axis=1)).ravel()
+    else:
+        control_mean = 0.0
+    return set_mean - control_mean, used
