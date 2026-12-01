@@ -21,10 +21,30 @@ from genesets import GENE_SETS  # noqa: E402
 from score import log_normalise, score_genes  # noqa: E402
 
 
-def parse_age_months(stage):
-    """'18 month-old stage' -> 18.0; anything else -> NaN."""
-    m = re.search(r"(\d+)\s*month", str(stage))
-    return float(m.group(1)) if m else np.nan
+def parse_age_months(donor_id, stage):
+    """Age in months from the Tabula Muris Senis donor_id ('24_58_M' -> 24.0).
+
+    The Census development_stage lumps the oldest mice into '20-month-old stage
+    and over', so the donor_id is the only source of their exact age. The two are
+    checked against each other and anything that doesn't parse or agree raises.
+    """
+    d = re.match(r"(\d+)_", str(donor_id))
+    s = re.fullmatch(r"(\d+)-month-old stage( and over)?", str(stage))
+    if not d or not s:
+        raise ValueError(f"cannot parse age from donor_id={donor_id!r}, stage={stage!r}")
+    age, stage_age = float(d.group(1)), float(s.group(1))
+    if (age < stage_age) if s.group(2) else (age != stage_age):
+        raise ValueError(f"donor_id={donor_id!r} disagrees with stage={stage!r}")
+    return age
+
+
+def add_age(obs):
+    """Add age_months to obs (one parse per donor/stage pair)."""
+    pairs = obs[["donor_id", "development_stage"]].astype(str).drop_duplicates()
+    ages = {(d, s): parse_age_months(d, s) for d, s in pairs.itertuples(index=False)}
+    obs["age_months"] = [ages[(str(d), str(s))]
+                         for d, s in zip(obs["donor_id"], obs["development_stage"])]
+    return obs
 
 
 def score_cells(X_counts, var_names, gene_sets=GENE_SETS, seed=0):
@@ -114,9 +134,7 @@ def main():
     obs = ad.obs[["donor_id", "development_stage", "sex", "assay"]].copy()
     obs["assay"] = obs["assay"].astype(str)
     obs["donor_id"] = obs["donor_id"].astype(str)
-    obs["age_months"] = obs["development_stage"].map(parse_age_months)
-    keep = obs["age_months"].notna().values
-    ad, obs = ad[keep], obs[keep]
+    obs = add_age(obs)
 
     scores, used = score_cells(ad.X, ad.var_names, seed=0)
     for k, v in used.items():
