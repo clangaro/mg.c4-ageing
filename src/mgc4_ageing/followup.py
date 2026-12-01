@@ -6,6 +6,8 @@ Usage:
 Tests the per-mouse mg.C4-high fraction against age for the full mg.C4 set and
 two reduced sets, in all mice and in males only; tests each mg.C4 gene against
 age; and compares mg.C4-high cells with the remaining cells within each age group.
+The same high-fraction and high-cell comparisons are repeated for the sets that
+add SORT1 (mgc4_plus_sort1, mgc4_direct), with Sort1 expression against age.
 """
 
 import argparse
@@ -27,6 +29,7 @@ from mgc4_ageing.score import log_normalise
 logger = logging.getLogger(__name__)
 
 GENES_SHARED_WITH_DAM = {"Cst7", "Ctsc"}
+SORT1_SETS = ["mgc4_plus_sort1", "mgc4_direct"]
 
 
 def high_score_sets(mgc4: Sequence[str]) -> dict[str, list[str]]:
@@ -147,11 +150,14 @@ def per_gene_tests(
     return table
 
 
-def high_vs_other(cells: pd.DataFrame, plp1_positive: np.ndarray) -> pd.DataFrame:
-    """Summarise mgc4-high and other cells per age group, pooling cells across mice."""
-    is_high = high_flags(cells, ["mgc4"])["mgc4"]
+def high_vs_other(
+    cells: pd.DataFrame, plp1_positive: np.ndarray, set_name: str = "mgc4"
+) -> pd.DataFrame:
+    """Summarise high and other cells for one gene set per age group, pooling cells
+    across mice."""
+    is_high = high_flags(cells, [set_name])[set_name]
     grouped = cells.assign(
-        group=np.where(is_high, "mgc4_high", "other"), plp1_pos=plp1_positive
+        group=np.where(is_high, f"{set_name}_high", "other"), plp1_pos=plp1_positive
     ).groupby(["age_months", "group"])
     summary = grouped.agg(
         n_cells=("dam_core", "size"),
@@ -161,6 +167,16 @@ def high_vs_other(cells: pd.DataFrame, plp1_positive: np.ndarray) -> pd.DataFram
         frac_plp1_pos=("plp1_pos", "mean"),
     )
     return summary.reset_index()
+
+
+def expressed_genes(
+    counts: sp.spmatrix, var_names: Sequence[str], genes: Sequence[str]
+) -> list[str]:
+    """Return the genes with at least one count in any cell."""
+    column_of = {gene: i for i, gene in enumerate(var_names)}
+    present = [gene for gene in genes if gene in column_of]
+    totals = np.asarray(counts[:, [column_of[gene] for gene in present]].sum(axis=0)).ravel()
+    return [gene for gene, total in zip(present, totals, strict=True) if total > 0]
 
 
 def main() -> None:
@@ -180,12 +196,20 @@ def main() -> None:
     cells = cells.reset_index(drop=True)
 
     high_sets = high_score_sets(gene_sets["mgc4"])
+    sort1_sets = {name: gene_sets[name] for name in SORT1_SETS}
     sets_to_score = dict(
-        high_sets, dam_core=gene_sets["dam_core"], oligo_control=gene_sets["oligo_control"]
+        high_sets,
+        dam_core=gene_sets["dam_core"],
+        oligo_control=gene_sets["oligo_control"],
+        **sort1_sets,
     )
     scores, genes_used = score_cells(adata.X, adata.var_names, sets_to_score, seed=0)
     for name in high_sets:
         logger.info(f"{name}: {genes_used[name]}")
+    var_names = list(adata.var_names)
+    for name, genes in sort1_sets.items():
+        expressed = expressed_genes(adata.X, var_names, genes)
+        logger.info(f"{name}: {len(expressed)} of {len(genes)} genes expressed: {expressed}")
     cells = pd.concat([cells, scores], axis=1)
     pd.set_option("display.width", 200)
     table_format = {"float_format": lambda value: f"{value:.3g}", "index": False}
@@ -216,6 +240,31 @@ def main() -> None:
         "thresholds from 3-month male cells, bh across the 3 sets"
     )
     print(high_fraction_males.drop(columns="ols_model").to_string(**table_format))
+
+    sort1_high_fraction = high_fraction_tests(cells, sort1_sets)
+    sort1_high_fraction.to_csv(out_dir / "followup_sort1_frac_high.csv", index=False)
+    print("\nmg.c4-high fraction vs age for the sort1 sets, all mice, bh across the 2 sets")
+    print(sort1_high_fraction.drop(columns="ols_model").to_string(**table_format))
+
+    sort1_high_fraction_males = high_fraction_tests(males, sort1_sets)
+    sort1_high_fraction_males.to_csv(out_dir / "followup_sort1_frac_high_males.csv", index=False)
+    print(
+        f"\nmg.c4-high fraction vs age for the sort1 sets, {males['donor_id'].nunique()} male "
+        "mice, thresholds from 3-month male cells, bh across the 2 sets"
+    )
+    print(sort1_high_fraction_males.drop(columns="ols_model").to_string(**table_format))
+
+    sort1_expression = per_gene_tests(normalised, var_names, cells, ["Sort1"]).drop(
+        columns="q_spearman"
+    )
+    sort1_expression.to_csv(out_dir / "followup_sort1_expression.csv", index=False)
+    print("\nmean log-normalised Sort1 expression per mouse vs age")
+    print(sort1_expression.to_string(**table_format))
+
+    direct_vs_other = high_vs_other(cells, plp1_positive, set_name="mgc4_direct")
+    direct_vs_other.to_csv(out_dir / "followup_sort1_direct_high_vs_other.csv", index=False)
+    print("\nmgc4_direct-high cells vs other cells per age group")
+    print(direct_vs_other.to_string(**table_format))
 
 
 if __name__ == "__main__":

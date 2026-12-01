@@ -31,3 +31,5 @@ def test_load_gene_sets_uses_cached_report(monkeypatch: pytest.MonkeyPatch):
     gene_sets = load_gene_sets(FIXTURES / "mgi")
     assert len(gene_sets["mgc4"]) == 9
     assert gene_sets["mgc4_no_oligo"] == ["Slc24a3", "Lat2", "Cst7", "Ctsc", "Dusp5", "Brf2"]
+    assert gene_sets["mgc4_plus_sort1"] == [*gene_sets["mgc4"], "Sort1"]
+    assert gene_sets["mgc4_direct"] == ["Plp1", "Sox10", "Mapt", "Sort1"]

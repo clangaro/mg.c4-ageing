@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 HIGH_SCORE_QUANTILE = 0.95
 MIN_CELLS = 20
+ANALYSED_SETS = ["mgc4", "mgc4_no_oligo", "oligo_control", "dam_core"]
 PLOT_MEASURES = ["frac_mgc4_high", "mgc4", "mgc4_no_oligo", "oligo_control", "dam_core"]
 
 
@@ -247,7 +248,7 @@ def main() -> None:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    gene_sets = load_gene_sets()
+    gene_sets = {name: genes for name, genes in load_gene_sets().items() if name in ANALYSED_SETS}
     adata = anndata.read_h5ad(args.h5ad)
     obs = adata.obs[["donor_id", "development_stage", "sex", "assay"]].copy()
     obs["assay"] = obs["assay"].astype(str)

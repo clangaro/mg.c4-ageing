@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 DATA_DIR = Path("data")
 
 # The nine mg.C4 genes named in the main text of Han, Rexach et al. 2026. The last six
-# are upregulated with disease within mg.C4 (Supplementary Fig. 10B).
+# are the genes most upregulated in disease in disease-associated microglial states
+# such as mg.C4 (Supplementary Fig. 10B).
 MGC4_HUMAN = [
     "PLP1",
     "SOX10",
@@ -27,6 +28,10 @@ MGC4_HUMAN = [
     "BRF2",
 ]
 
+# Genes the paper ties to mg.C4 directly. SORT1 is named as an mg.C4 marker peak in
+# the Fig. 4J caption.
+MGC4_DIRECT_HUMAN = ["PLP1", "SOX10", "MAPT", "SORT1"]
+
 OLIGODENDROCYTE_GENES_IN_MGC4 = {"Plp1", "Sox10", "Mapt"}
 
 # Oligodendrocyte genes outside the mg.C4 set.
@@ -37,7 +42,7 @@ DAM_CORE = ["Cst7", "Lpl", "Itgax", "Spp1", "Clec7a", "Axl", "Apoe", "Cd9"]
 
 
 def load_gene_sets(cache_dir: Path = DATA_DIR) -> dict[str, list[str]]:
-    """Build the mouse gene sets, mapping MGC4_HUMAN through 1:1 MGI orthologues.
+    """Build the mouse gene sets, mapping the human mg.C4 genes through 1:1 MGI orthologues.
 
     Parameters
     ----------
@@ -48,17 +53,24 @@ def load_gene_sets(cache_dir: Path = DATA_DIR) -> dict[str, list[str]]:
     Returns
     -------
     dict
-        Gene set name (mgc4, mgc4_no_oligo, oligo_control, dam_core) to mouse symbols.
+        Gene set name (mgc4, mgc4_no_oligo, oligo_control, dam_core, mgc4_plus_sort1,
+        mgc4_direct) to mouse symbols.
     """
-    mapping, dropped = map_human_to_mouse(MGC4_HUMAN, fetch_mgi_report(cache_dir))
-    mgc4 = [mapping[gene] for gene in MGC4_HUMAN if gene in mapping]
+    human_genes = list(dict.fromkeys(MGC4_HUMAN + MGC4_DIRECT_HUMAN))
+    mapping, dropped = map_human_to_mouse(human_genes, fetch_mgi_report(cache_dir))
     dropped_text = ", ".join(f"{gene} ({reason})" for gene, reason in dropped) or "none"
     logger.info(
-        f"mg.c4 orthologues: {len(mgc4)} of {len(MGC4_HUMAN)} mapped, dropped {dropped_text}"
+        f"mg.c4 orthologues: {len(mapping)} of {len(human_genes)} mapped, dropped {dropped_text}"
     )
+    sort1 = mapping.get("SORT1")
+    logger.info(f"SORT1: mapped to {sort1}" if sort1 else "SORT1: not mapped")
+    mgc4 = [mapping[gene] for gene in MGC4_HUMAN if gene in mapping]
+    mgc4_direct = [mapping[gene] for gene in MGC4_DIRECT_HUMAN if gene in mapping]
     return {
         "mgc4": mgc4,
         "mgc4_no_oligo": [gene for gene in mgc4 if gene not in OLIGODENDROCYTE_GENES_IN_MGC4],
         "oligo_control": list(OLIGO_CONTROL),
         "dam_core": list(DAM_CORE),
+        "mgc4_plus_sort1": list(dict.fromkeys(mgc4 + mgc4_direct)),
+        "mgc4_direct": mgc4_direct,
     }

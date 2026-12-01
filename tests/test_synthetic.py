@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from mgc4_ageing.analyse import (
+    ANALYSED_SETS,
     add_age,
     contamination_check,
     parse_age_months,
@@ -16,7 +17,8 @@ from mgc4_ageing.analyse import (
 )
 from mgc4_ageing.genesets import load_gene_sets
 
-GENE_SETS = load_gene_sets(Path(__file__).parent / "fixtures" / "mgi")
+ALL_GENE_SETS = load_gene_sets(Path(__file__).parent / "fixtures" / "mgi")
+GENE_SETS = {name: ALL_GENE_SETS[name] for name in ANALYSED_SETS}
 MEASURES = [*GENE_SETS, "frac_mgc4_high"]
 AGES = [3, 18, 24]
 MICE_PER_AGE = 4
