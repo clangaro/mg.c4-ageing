@@ -12,7 +12,7 @@ from collections import defaultdict
 import pandas as pd
 
 MGI_URL = "https://www.informatics.jax.org/downloads/reports/HOM_MouseHumanSequence.rpt"
-DEFAULT_PATH = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "data", "HOM_MouseHumanSequence.rpt"))
+DEFAULT_PATH = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "HOM_MouseHumanSequence.rpt"))
 HUMAN_TAXON, MOUSE_TAXON = "9606", "10090"
 
 

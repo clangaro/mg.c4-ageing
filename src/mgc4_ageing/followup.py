@@ -1,7 +1,7 @@
 """Follow-up analyses of the mg.C4-high fraction.
 
 Usage:
-    python src/followup.py --h5ad data/tms_microglia.h5ad --out results/
+    python -m mgc4_ageing.followup --h5ad data/tms_microglia.h5ad --out results/
 
 1. mg.C4-high fraction per mouse vs age for the full set and two reduced sets.
 2. Per-gene mean log-normalised expression per mouse vs age.
@@ -13,17 +13,15 @@ Writes results/followup_*.csv. The existing analyse.py outputs are untouched.
 
 import argparse
 import os
-import sys
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 from statsmodels.stats.multitest import multipletests
 
-sys.path.insert(0, os.path.dirname(__file__))
-from analyse import add_age, ols_age, score_cells  # noqa: E402
-from genesets import DAM_CORE, MGC4_MOUSE, OLIGO_CONTROL  # noqa: E402
-from score import log_normalise  # noqa: E402
+from mgc4_ageing.analyse import add_age, ols_age, score_cells
+from mgc4_ageing.genesets import DAM_CORE, MGC4_MOUSE, OLIGO_CONTROL
+from mgc4_ageing.score import log_normalise
 
 DROP_SHARED = {"Cst7", "Ctsc"}
 DROP_OLIGO = {"Plp1", "Sox10", "Mapt"}

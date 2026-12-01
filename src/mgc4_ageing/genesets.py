@@ -6,11 +6,7 @@ Replace MGC4_HUMAN with the full signature (Fig. 4G / supplement, or from the
 authors) before drawing conclusions.
 """
 
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(__file__))
-from orthology import map_human_to_mouse  # noqa: E402
+from mgc4_ageing.orthology import map_human_to_mouse
 
 # Genes named in the text: PLP1 (most upregulated), SOX10, MAPT, plus the
 # disease-upregulated genes shown in Supp. Fig. 10B.

@@ -1,7 +1,7 @@
 """Does an mg.C4-like microglial state expand with age in mouse brain?
 
 Usage:
-    python src/analyse.py --h5ad data/tms_microglia.h5ad --out results/
+    python -m mgc4_ageing.analyse --h5ad data/tms_microglia.h5ad --out results/
 
 The mouse is the unit of analysis: cells are scored, then summarised per mouse
 (separately for each assay), and age is tested across mice, not cells.
@@ -10,15 +10,13 @@ The mouse is the unit of analysis: cells are scored, then summarised per mouse
 import argparse
 import os
 import re
-import sys
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
-sys.path.insert(0, os.path.dirname(__file__))
-from genesets import GENE_SETS  # noqa: E402
-from score import log_normalise, score_genes  # noqa: E402
+from mgc4_ageing.genesets import GENE_SETS
+from mgc4_ageing.score import log_normalise, score_genes
 
 
 def parse_age_months(donor_id, stage):

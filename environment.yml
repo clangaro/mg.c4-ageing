@@ -13,3 +13,4 @@ dependencies:
   - pip
   - pip:
       - cellxgene-census
+      - -e ".[dev]"

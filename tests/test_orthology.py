@@ -1,10 +1,8 @@
 """MGI orthology mapping on a small fixture report (no network)."""
 
 import os
-import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from orthology import map_human_to_mouse  # noqa: E402
+from mgc4_ageing.orthology import map_human_to_mouse
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "hom_mouse_human_small.rpt")
 

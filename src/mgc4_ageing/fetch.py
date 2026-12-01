@@ -1,7 +1,7 @@
 """Download brain microglia from Tabula Muris Senis via the CZ CELLxGENE Census.
 
 Usage:
-    python src/fetch_tms.py --out data/tms_microglia.h5ad
+    python -m mgc4_ageing.fetch --out data/tms_microglia.h5ad
 
 Requires network access to the Census (AWS S3). Output is an AnnData file of raw
 counts with donor, age, sex, assay and dataset metadata, plus a per-mouse table
@@ -10,12 +10,10 @@ in results/mice_summary.csv.
 
 import argparse
 import os
-import sys
 
 import cellxgene_census
 
-sys.path.insert(0, os.path.dirname(__file__))
-from analyse import add_age  # noqa: E402
+from mgc4_ageing.analyse import add_age
 
 CENSUS_VERSION = "2025-11-08"
 # "Brain myeloid cells - A single-cell transcriptomic atlas characterizes ageing

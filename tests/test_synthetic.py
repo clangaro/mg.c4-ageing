@@ -1,15 +1,18 @@
 """Synthetic check: a planted age effect in non-oligodendrocyte mg.C4 genes should be
 detected, and the oligodendrocyte control should stay flat."""
 
-import os
-import sys
-
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
-from analyse import add_age, age_tests, contamination_check, parse_age_months, per_mouse, score_cells  # noqa: E402
-from genesets import GENE_SETS, MGC4_MOUSE_NO_OLIGO  # noqa: E402
+from mgc4_ageing.analyse import (
+    add_age,
+    age_tests,
+    contamination_check,
+    parse_age_months,
+    per_mouse,
+    score_cells,
+)
+from mgc4_ageing.genesets import GENE_SETS, MGC4_MOUSE_NO_OLIGO
 
 
 def stage(age):
