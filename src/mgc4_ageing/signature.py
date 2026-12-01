@@ -152,6 +152,7 @@ def cell_type_split(
     genes: Sequence[str],
     min_fold: float = MIN_FOLD_OVER_MICROGLIA,
     min_detection: float = MIN_DETECTION_IN_CELL_TYPE,
+    oligodendrocyte_label: str = OLIGODENDROCYTE_LABEL,
 ) -> pd.DataFrame:
     """Assign each gene to the oligodendrocyte, other-cell-type or microglial part.
 
@@ -166,8 +167,8 @@ def cell_type_split(
     microglia
         Output of gene_summary for microglia.
     cell_types
-        Census cell type label to the output of gene_summary for that type. One label
-        must be OLIGODENDROCYTE_LABEL.
+        Cell type label to the output of gene_summary for that type. One label must
+        be oligodendrocyte_label.
     genes
         Mouse symbols to assign.
 
@@ -195,9 +196,9 @@ def cell_type_split(
         ";".join(cell_type for cell_type, flags in enriched.items() if flags.iloc[i])
         for i in range(len(split))
     ]
-    in_oligodendrocytes = enriched[OLIGODENDROCYTE_LABEL]
+    in_oligodendrocytes = enriched[oligodendrocyte_label]
     in_other = pd.concat(
-        [flags for cell_type, flags in enriched.items() if cell_type != OLIGODENDROCYTE_LABEL],
+        [flags for cell_type, flags in enriched.items() if cell_type != oligodendrocyte_label],
         axis=1,
     ).any(axis=1)
     split["part"] = np.select(
