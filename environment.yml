@@ -1,0 +1,14 @@
+name: mgc4-ageing
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - matplotlib
+  - anndata
+  - pytest
+  - pip
+  - pip:
+      - cellxgene-census
