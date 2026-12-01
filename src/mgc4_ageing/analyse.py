@@ -21,12 +21,18 @@ import scipy.sparse as sp
 from mgc4_ageing.ages import add_age
 from mgc4_ageing.agetests import high_flags, run_age_tests
 from mgc4_ageing.genesets import DAM_CORE, DATA_DIR, MICROGLIA_IDENTITY
-from mgc4_ageing.orthology import fetch_mgi_report
+from mgc4_ageing.orthology import (
+    fetch_hgnc_complete_set,
+    fetch_mgi_ensembl_report,
+    fetch_mgi_report,
+    mouse_ensembl_ids,
+)
 from mgc4_ageing.score import log_normalise, score_cells
 from mgc4_ageing.signature import (
     EXPECTED_GENES,
     SUBCLUSTER,
     SUPPLEMENTARY_XLSX,
+    census_symbols,
     gene_summary,
     load_signature,
     map_signature,
@@ -103,26 +109,43 @@ def main() -> None:
     signature = load_signature(Path(args.signature_xlsx))
     if len(signature) != EXPECTED_GENES:
         raise SystemExit(f"expected {EXPECTED_GENES} {SUBCLUSTER} genes, found {len(signature)}")
-    mapping = map_signature(signature, fetch_mgi_report(DATA_DIR))
+    mgi_report = fetch_mgi_report(DATA_DIR)
+    mapping = map_signature(signature, mgi_report, fetch_hgnc_complete_set(DATA_DIR))
+    microglia = anndata.read_h5ad(args.h5ad)
+    oligodendrocytes = anndata.read_h5ad(args.oligodendrocytes_h5ad)
+    ensembl_of = mouse_ensembl_ids(mgi_report, fetch_mgi_ensembl_report(DATA_DIR))
+    in_census = census_symbols(mapping["mouse"], microglia.var, ensembl_of)
+    mapping["census_symbol"] = in_census["census_symbol"].values
+    mapping["census_match"] = np.where(mapping["mouse"] == "", "", in_census["census_match"])
+
     mapped = mapping[mapping["mouse"] != ""]
     dropped = mapping[mapping["mouse"] == ""]
+    recovered = mapped[mapped["symbol_source"] != "as given"]
     logger.info(f"signature: {len(mapped)} of {len(mapping)} genes mapped 1:1 to mouse")
+    print(f"\nrecovered through hgnc symbols ({len(recovered)})")
+    print(recovered[["human", "hgnc_symbol", "symbol_source", "mouse"]].to_string(index=False))
+    print("\ndropped genes by reason")
+    print(dropped["dropped_reason"].value_counts().to_string())
     print(f"\ndropped genes ({len(dropped)})")
-    print(dropped[["human", "dropped_reason"]].to_string(index=False))
+    print(dropped[["human", "dropped_reason", "hgnc_note"]].to_string(index=False))
+    print("\nmouse genes not found in census by symbol")
+    print(
+        mapped.loc[
+            mapped["census_match"] != "symbol", ["mouse", "census_symbol", "census_match"]
+        ].to_string(index=False)
+    )
     mapping.to_csv(out_dir / "signature_mapping.csv", index=False)
-    mapped[["human", "mouse", "Log2FC", "FDR"]].to_csv(
+    mapped[["human", "hgnc_symbol", "mouse", "census_symbol", "Log2FC", "FDR"]].to_csv(
         DATA_DIR / "mgc4_signature_mouse.csv", index=False
     )
 
-    microglia = anndata.read_h5ad(args.h5ad)
-    oligodendrocytes = anndata.read_h5ad(args.oligodendrocytes_h5ad)
+    mapped = mapped[mapped["census_symbol"] != ""]
+    genes = mapped["census_symbol"]
     microglia_normalised = log_normalise(microglia.X)
     split = oligodendrocyte_split(
-        gene_summary(microglia_normalised, list(microglia.var_names), mapped["mouse"]),
-        gene_summary(
-            log_normalise(oligodendrocytes.X), list(oligodendrocytes.var_names), mapped["mouse"]
-        ),
-        mapped["mouse"],
+        gene_summary(microglia_normalised, list(microglia.var_names), genes),
+        gene_summary(log_normalise(oligodendrocytes.X), list(oligodendrocytes.var_names), genes),
+        genes,
     )
     split.insert(0, "human", mapped["human"].values)
     split.to_csv(out_dir / "oligo_split.csv", index=False)

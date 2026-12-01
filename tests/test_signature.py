@@ -16,13 +16,23 @@ def test_load_signature_applies_thresholds():
     assert list(signature.columns) == ["human", "Log2FC", "FDR"]
 
 
-def test_map_signature():
+def test_map_signature_recovers_previous_symbols():
     signature = pd.DataFrame(
-        {"human": ["PLP1", "NOTAGENE"], "Log2FC": [2.0, 1.5], "FDR": [0.0, 0.01]}
+        {
+            "human": ["PLP1", "SEPT8", "NOTAGENE"],
+            "Log2FC": [2.0, 1.5, 1.2],
+            "FDR": [0.0, 0.01, 0.02],
+        }
     )
-    mapped = map_signature(signature, FIXTURES / "mgi" / "HOM_MouseHumanSequence.rpt")
-    assert mapped["mouse"].tolist() == ["Plp1", ""]
-    assert mapped["dropped_reason"].tolist() == ["", "not found"]
+    mapped = map_signature(
+        signature, FIXTURES / "mgi" / "HOM_MouseHumanSequence.rpt", FIXTURES / "hgnc_small.txt"
+    )
+    assert mapped["human"].tolist() == ["PLP1", "SEPT8", "NOTAGENE"]
+    assert mapped["hgnc_symbol"].tolist() == ["PLP1", "SEPTIN8", "NOTAGENE"]
+    assert mapped["symbol_source"].tolist() == ["as given", "previous symbol", "as given"]
+    assert mapped["mouse"].tolist() == ["Plp1", "Septin8", ""]
+    assert mapped["dropped_reason"].tolist() == ["", "", "not found"]
+    assert mapped["hgnc_note"].tolist() == ["", "", "no hgnc match"]
 
 
 def test_oligodendrocyte_split():
