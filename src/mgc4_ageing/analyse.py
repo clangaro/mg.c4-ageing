@@ -1,10 +1,7 @@
-"""Does an mg.C4-like microglial state expand with age in mouse brain?
+"""Per-mouse mg.C4 scores and their association with age.
 
 Usage:
     python -m mgc4_ageing.analyse --h5ad data/tms_microglia.h5ad --out results/
-
-The mouse is the unit of analysis: cells are scored, then summarised per mouse
-(separately for each assay), and age is tested across mice, not cells.
 """
 
 import argparse
@@ -33,6 +30,8 @@ PLOT_MEASURES = ["frac_mgc4_high", "mgc4", "mgc4_no_oligo", "oligo_control", "da
 
 
 class AgeFit(NamedTuple):
+    """OLS age coefficient with its 95% confidence interval and p-value."""
+
     formula: str
     age_coef: float
     age_ci_low: float
@@ -41,13 +40,18 @@ class AgeFit(NamedTuple):
 
 
 def parse_age_months(donor_id: str, stage: str) -> float:
-    """Age in months from the Tabula Muris Senis donor_id ('24_58_M' -> 24.0).
+    """Return the age in months encoded in a Tabula Muris Senis donor ID.
 
-    The Census development_stage lumps the oldest mice into '20-month-old stage
-    and over', so the donor_id is the only source of their exact age. The two are
-    checked against each other and anything that doesn't parse or agree raises.
+    The age is the leading number of the donor ID ("24_58_M" is 24 months) and must
+    agree with the Census development stage.
+
+    Raises
+    ------
+    ValueError
+        If either value cannot be parsed or the two disagree.
     """
     donor_match = re.match(r"(\d+)_", str(donor_id))
+    # Census gives the oldest mice the open-ended stage "20-month-old stage and over".
     stage_match = re.fullmatch(r"(\d+)-month-old stage( and over)?", str(stage))
     if not donor_match or not stage_match:
         raise ValueError(f"cannot parse age from donor_id={donor_id!r}, stage={stage!r}")
@@ -59,7 +63,7 @@ def parse_age_months(donor_id: str, stage: str) -> float:
 
 
 def add_age(obs: pd.DataFrame) -> pd.DataFrame:
-    """Add age_months to obs (one parse per donor/stage pair)."""
+    """Add an age_months column parsed from donor_id and development_stage."""
     pairs = obs[["donor_id", "development_stage"]].astype(str).drop_duplicates()
     age_of = {
         (donor, stage): parse_age_months(donor, stage)
@@ -78,12 +82,21 @@ def score_cells(
     gene_sets: dict[str, list[str]],
     seed: int = 0,
 ) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    """Log-normalise raw counts and score every cell for each gene set.
+
+    Returns
+    -------
+    scores : pd.DataFrame
+        One column per scored gene set. Sets with no genes in the data are left out.
+    genes_used : dict
+        Gene set name to the genes found in var_names.
+    """
     normalised = log_normalise(counts)
     present = set(var_names)
     scores, genes_used = {}, {}
     for name, genes in gene_sets.items():
         if not any(gene in present for gene in genes):
-            logger.warning(f"{name}: none of its genes are in the data, not scored")
+            logger.warning(f"{name}: no genes present in the data, not scored")
             genes_used[name] = []
             continue
         scores[name], genes_used[name] = score_genes(normalised, var_names, genes, seed=seed)
@@ -93,10 +106,18 @@ def score_cells(
 def summarise_by_mouse(
     obs: pd.DataFrame, scores: pd.DataFrame, high_quantile: float = HIGH_SCORE_QUANTILE
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Per-mouse mean score and fraction of mg.C4-high cells.
+    """Average cell scores per mouse and count the fraction of mg.C4-high cells.
 
-    'High' = above the high_q quantile of mgc4 scores in the youngest age
-    group of the same assay.
+    A cell is mg.C4-high when its mgc4 score is above the high_quantile quantile of
+    mgc4 scores among cells from the youngest mice of the same assay.
+
+    Returns
+    -------
+    per_mouse : pd.DataFrame
+        One row per assay and mouse: mean score per gene set, frac_mgc4_high,
+        age_months, sex and n_cells.
+    cells : pd.DataFrame
+        Cell metadata, scores and the mgc4_high flag.
     """
     cells = pd.concat([obs.reset_index(drop=True), scores.reset_index(drop=True)], axis=1)
     cells["mgc4_high"] = False
@@ -115,9 +136,9 @@ def summarise_by_mouse(
 
 
 def ols_age(per_mouse: pd.DataFrame, measure: str) -> AgeFit:
-    """OLS of a per-mouse measure on age (+ sex when both sexes are present)."""
-    # Plain strings: a Census categorical keeps unused levels, which would add
-    # all-zero columns to the design matrix.
+    """Fit measure ~ age_months + sex by OLS, leaving sex out when only one is present."""
+    # Census returns sex as a categorical with unused levels, which C(sex) would
+    # turn into all-zero columns.
     per_mouse = per_mouse.assign(sex=per_mouse["sex"].astype(str))
     sex_term = " + C(sex)" if per_mouse["sex"].nunique() > 1 else ""
     formula = f"{measure} ~ age_months{sex_term}"
@@ -129,8 +150,12 @@ def ols_age(per_mouse: pd.DataFrame, measure: str) -> AgeFit:
 def run_age_tests(
     per_mouse: pd.DataFrame, measures: Sequence[str], min_cells: int = MIN_CELLS
 ) -> pd.DataFrame:
-    """Per assay and measure: Spearman rho and OLS age coefficient across mice,
-    with Benjamini-Hochberg q-values across the measures of each assay."""
+    """Test each per-mouse measure against age with Spearman and OLS, per assay.
+
+    Mice with fewer than min_cells cells are excluded. Benjamini-Hochberg q-values
+    are computed across the measures of each assay, separately for the Spearman
+    and OLS p-values.
+    """
     too_few = per_mouse["n_cells"] < min_cells
     excluded = ", ".join(per_mouse.loc[too_few, "donor_id"])
     logger.info(
@@ -143,7 +168,7 @@ def run_age_tests(
             continue
         if assay_mice["sex"].nunique() < 2:
             only_sex = assay_mice["sex"].iloc[0]
-            logger.info(f"{assay}: only one sex present ({only_sex}), OLS fitted without sex")
+            logger.info(f"{assay}: all mice {only_sex}, sex left out of the ols")
         ages = ",".join(str(int(age)) for age in sorted(assay_mice["age_months"].unique()))
         rows = []
         for measure in measures:
@@ -176,8 +201,7 @@ def shared_genes(gene_sets: dict[str, list[str]], first: str, second: str) -> li
 
 
 def contamination_check(cells: pd.DataFrame) -> pd.DataFrame:
-    """Per-cell correlation of mg.C4 score with an oligodendrocyte gene score
-    built from genes outside the mg.C4 set."""
+    """Spearman correlation across cells between the mgc4 and oligo_control scores."""
     rows = []
     for assay, assay_cells in cells.groupby("assay", observed=True):
         if "oligo_control" in assay_cells:
@@ -189,6 +213,7 @@ def contamination_check(cells: pd.DataFrame) -> pd.DataFrame:
 
 
 def plot(per_mouse: pd.DataFrame, out_dir: Path) -> None:
+    """Scatter per-mouse measures against age, one row of panels per assay."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -242,10 +267,7 @@ def main() -> None:
     plot(per_mouse, out_dir)
     overlap = shared_genes(gene_sets, "mgc4", "dam_core")
     if overlap:
-        logger.info(
-            f"note: {', '.join(overlap)} appear(s) in both mgc4 and dam_core, "
-            "so these two scores are not independent"
-        )
+        logger.info(f"shared by mgc4 and dam_core: {', '.join(overlap)}")
     print(age_tests.to_string(index=False))
     print(contamination.to_string(index=False))
 

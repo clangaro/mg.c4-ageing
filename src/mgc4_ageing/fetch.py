@@ -1,11 +1,9 @@
-"""Download brain microglia from Tabula Muris Senis via the CZ CELLxGENE Census.
+"""Download Tabula Muris Senis brain microglia from the CZ CELLxGENE Census.
 
 Usage:
     python -m mgc4_ageing.fetch --out data/tms_microglia.h5ad
 
-Requires network access to the Census (AWS S3). Output is an AnnData file of raw
-counts with donor, age, sex, assay and dataset metadata, plus a per-mouse table
-in results/mice_summary.csv.
+Writes an AnnData file of raw counts with cell metadata and a table of mice.
 """
 
 import argparse
@@ -20,10 +18,8 @@ from mgc4_ageing.analyse import add_age
 logger = logging.getLogger(__name__)
 
 CENSUS_VERSION = "2025-11-08"
-# "Brain myeloid cells - A single-cell transcriptomic atlas characterizes ageing
-# tissues in the mouse - Smart-seq2". Its cells are flagged is_primary_data=False
-# because the "All - Smart-seq2" dataset holds the primary copy, so we select it
-# by ID rather than by the primary flag. One dataset, so no cell appears twice.
+# Tabula Muris Senis "Brain myeloid cells", Smart-seq2. Census flags its cells
+# is_primary_data=False; the primary copies are in the "All - Smart-seq2" dataset.
 DATASET_ID = "c08f8441-4a10-4748-872a-e70c0bcccdba"
 OBS_COLUMNS = [
     "dataset_id",
@@ -38,7 +34,7 @@ OBS_COLUMNS = [
 
 
 def mice_summary(obs: pd.DataFrame) -> pd.DataFrame:
-    """donor_id, age_months, sex, n_cells for each mouse."""
+    """Tabulate donor_id, age_months, sex and n_cells per mouse, sorted by age."""
     obs = add_age(obs[["donor_id", "development_stage", "sex"]].astype(str).copy())
     by_mouse = obs.groupby("donor_id")
     summary = by_mouse[["age_months", "sex"]].first()
@@ -63,9 +59,9 @@ def main() -> None:
         datasets = census["census_info"]["datasets"].read().concat().to_pandas()
         dataset = datasets[datasets["dataset_id"] == args.dataset_id]
         if dataset.empty:
-            raise SystemExit(f"Dataset {args.dataset_id} not in Census {args.census_version}.")
+            raise SystemExit(f"dataset {args.dataset_id} not in census {args.census_version}")
         title = dataset["dataset_title"].iloc[0]
-        logger.info(f"Dataset: {args.dataset_id} {title}")
+        logger.info(f"dataset {args.dataset_id}: {title}")
 
         obs_filter = (
             "cell_type == 'microglial cell' and tissue_general == 'brain' "
@@ -78,7 +74,6 @@ def main() -> None:
             obs_column_names=OBS_COLUMNS,
         )
 
-    # Use gene symbols as variable names.
     adata.var_names = adata.var["feature_name"].astype(str).values
     adata.var_names_make_unique()
     adata.obs["dataset_title"] = title

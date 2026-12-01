@@ -3,12 +3,9 @@
 Usage:
     python -m mgc4_ageing.followup --h5ad data/tms_microglia.h5ad --out results/
 
-1. mg.C4-high fraction per mouse vs age for the full set and two reduced sets.
-2. Per-gene mean log-normalised expression per mouse vs age.
-3. Full-mgc4 high cells vs other cells: dam_core, oligo_control, Plp1 > 0.
-4. Step 1 in males only.
-
-Writes results/followup_*.csv. The existing analyse.py outputs are untouched.
+Tests the per-mouse mg.C4-high fraction against age for the full mg.C4 set and
+two reduced sets, in all mice and in males only; tests each mg.C4 gene against
+age; and compares mg.C4-high cells with the remaining cells within each age group.
 """
 
 import argparse
@@ -33,6 +30,8 @@ GENES_SHARED_WITH_DAM = {"Cst7", "Ctsc"}
 
 
 def high_score_sets(mgc4: Sequence[str]) -> dict[str, list[str]]:
+    """Return mgc4 and its two reduced sets: without Cst7 and Ctsc, and also without
+    the oligodendrocyte genes."""
     without_shared = [gene for gene in mgc4 if gene not in GENES_SHARED_WITH_DAM]
     return {
         "mgc4": list(mgc4),
@@ -46,8 +45,7 @@ def high_score_sets(mgc4: Sequence[str]) -> dict[str, list[str]]:
 def high_flags(
     cells: pd.DataFrame, set_names: Sequence[str], high_quantile: float = HIGH_SCORE_QUANTILE
 ) -> pd.DataFrame:
-    """Per set, True where a cell's score is above the high_q quantile of the
-    youngest (3-month) cells in `cells` (the rule used in analyse.per_mouse)."""
+    """Flag cells scoring above the high_quantile quantile of the youngest cells, per set."""
     youngest = cells["age_months"] == cells["age_months"].min()
     return pd.DataFrame(
         {
@@ -60,8 +58,11 @@ def high_flags(
 def high_fraction_tests(
     cells: pd.DataFrame, gene_sets: dict[str, list[str]], min_cells: int = MIN_CELLS
 ) -> pd.DataFrame:
-    """Per-mouse mg.C4-high fraction for each set vs age: Spearman and OLS,
-    BH across the sets. Thresholds are taken from the cells passed in."""
+    """Test the per-mouse high-cell fraction of each gene set against age.
+
+    Thresholds come from the youngest cells in `cells`, so a subset of mice gets its
+    own thresholds. Benjamini-Hochberg q-values are computed across the gene sets.
+    """
     high = high_flags(cells, list(gene_sets))
     flagged = pd.concat([cells[["donor_id", "age_months", "sex"]], high], axis=1)
     by_mouse = flagged.groupby("donor_id")
@@ -99,8 +100,11 @@ def per_gene_tests(
     genes: Sequence[str],
     min_cells: int = MIN_CELLS,
 ) -> pd.DataFrame:
-    """Per-mouse mean log-normalised expression of each gene vs age (Spearman,
-    BH across genes)."""
+    """Test per-mouse mean log-normalised expression of each gene against age.
+
+    Genes with the same mean in every mouse are reported untested and left out of
+    the Benjamini-Hochberg correction.
+    """
     genes = list(genes)
     column_of = {gene: i for i, gene in enumerate(var_names)}
     expression = pd.DataFrame(
@@ -115,8 +119,6 @@ def per_gene_tests(
     ages = sorted(per_mouse["age_months"].unique())
     rows = []
     for gene in genes:
-        # A gene with the same value in every mouse (e.g. no counts in any cell)
-        # has no rank correlation; it is reported but left out of the BH set.
         constant = per_mouse[gene].nunique() == 1
         if constant:
             rho, p_spearman = np.nan, np.nan
@@ -146,7 +148,7 @@ def per_gene_tests(
 
 
 def high_vs_other(cells: pd.DataFrame, plp1_positive: np.ndarray) -> pd.DataFrame:
-    """Full-mgc4 high cells vs the rest, per age group (cells pooled across mice)."""
+    """Summarise mgc4-high and other cells per age group, pooling cells across mice."""
     is_high = high_flags(cells, ["mgc4"])["mgc4"]
     grouped = cells.assign(
         group=np.where(is_high, "mgc4_high", "other"), plp1_pos=plp1_positive
@@ -173,7 +175,7 @@ def main() -> None:
     gene_sets = load_gene_sets()
     adata = anndata.read_h5ad(args.h5ad)
     if adata.obs["assay"].nunique() != 1:
-        raise SystemExit("followup.py assumes a single assay; split by assay first.")
+        raise SystemExit(f"expected one assay, found {adata.obs['assay'].nunique()}")
     cells = add_age(adata.obs[["donor_id", "development_stage", "sex"]].astype(str).copy())
     cells = cells.reset_index(drop=True)
 
@@ -190,28 +192,28 @@ def main() -> None:
 
     high_fraction_by_set = high_fraction_tests(cells, high_sets)
     high_fraction_by_set.to_csv(out_dir / "followup_frac_high.csv", index=False)
-    print("\n1. mg.C4-high fraction vs age, all mice (BH across the 3 sets)")
+    print("\nmg.c4-high fraction vs age, all mice, bh across the 3 sets")
     print(high_fraction_by_set.drop(columns="ols_model").to_string(**table_format))
 
     normalised = log_normalise(adata.X)
     per_gene = per_gene_tests(normalised, list(adata.var_names), cells, gene_sets["mgc4"])
     per_gene.to_csv(out_dir / "followup_per_gene.csv", index=False)
-    print("\n2. per-gene mean log-normalised expression vs age (BH across tested genes)")
+    print("\nmean log-normalised expression per gene vs age, bh across tested genes")
     print(per_gene.to_string(**table_format))
 
     plp1_column = list(adata.var_names).index("Plp1")
     plp1_positive = np.asarray(adata.X[:, plp1_column].toarray()).ravel() > 0
     high_vs_other_cells = high_vs_other(cells, plp1_positive)
     high_vs_other_cells.to_csv(out_dir / "followup_high_vs_other.csv", index=False)
-    print("\n3. full-mgc4 high cells vs other cells, per age group")
+    print("\nmgc4-high cells vs other cells per age group")
     print(high_vs_other_cells.to_string(**table_format))
 
     males = cells[cells["sex"] == "male"].reset_index(drop=True)
     high_fraction_males = high_fraction_tests(males, high_sets)
     high_fraction_males.to_csv(out_dir / "followup_frac_high_males.csv", index=False)
     print(
-        f"\n4. mg.C4-high fraction vs age, males only ({males['donor_id'].nunique()} mice; "
-        "thresholds from 3-month male cells; BH across the 3 sets)"
+        f"\nmg.c4-high fraction vs age, {males['donor_id'].nunique()} male mice, "
+        "thresholds from 3-month male cells, bh across the 3 sets"
     )
     print(high_fraction_males.drop(columns="ols_model").to_string(**table_format))
 

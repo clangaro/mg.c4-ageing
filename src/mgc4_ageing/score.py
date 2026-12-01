@@ -1,6 +1,8 @@
-"""Gene-set scoring without scanpy: a numpy version of the Seurat/scanpy
-score_genes method (mean expression of the set minus the mean of
-expression-matched control genes)."""
+"""Gene-set scores in the style of Seurat AddModuleScore and scanpy score_genes.
+
+A cell's score is the mean expression of the set minus the mean expression of
+control genes drawn from the same expression bins (Tirosh et al., Science 2016).
+"""
 
 from collections.abc import Sequence
 
@@ -9,7 +11,7 @@ import scipy.sparse as sp
 
 
 def log_normalise(X: np.ndarray | sp.spmatrix, target_sum: float = 1e4) -> sp.csr_matrix:
-    """Library-size normalisation followed by log1p. Accepts dense or CSR."""
+    """Scale each cell to target_sum counts and apply log1p."""
     X = sp.csr_matrix(X, dtype=np.float64)
     library_sizes = np.asarray(X.sum(axis=1)).ravel()
     library_sizes[library_sizes == 0] = 1.0
@@ -26,9 +28,29 @@ def score_genes(
     ctrl_size: int = 50,
     seed: int = 0,
 ) -> tuple[np.ndarray, list[str]]:
-    """Per-cell score for gene_list. X: cells x genes, log-normalised.
+    """Score each cell for a gene set against expression-matched control genes.
 
-    Returns (scores, genes_used). Genes not in var_names are dropped.
+    Parameters
+    ----------
+    X
+        Log-normalised expression, cells by genes.
+    var_names
+        Gene symbol for each column of X.
+    gene_list
+        Genes in the set. Genes absent from var_names are skipped.
+    n_bins
+        Number of bins genes are split into by mean expression.
+    ctrl_size
+        Control genes drawn per bin that holds a set gene.
+    seed
+        Seed for drawing control genes.
+
+    Returns
+    -------
+    scores : np.ndarray
+        One score per cell.
+    used : list of str
+        Genes from gene_list found in var_names.
     """
     rng = np.random.default_rng(seed)
     var_names = np.asarray(var_names)
