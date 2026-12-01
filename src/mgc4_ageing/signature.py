@@ -22,7 +22,11 @@ MAX_FDR = 0.05
 MIN_LOG2FC = 1.0
 EXPECTED_GENES = 508
 MIN_FOLD_OVER_MICROGLIA = 2.0
-MIN_DETECTION_IN_OLIGODENDROCYTES = 0.2
+MIN_DETECTION_IN_CELL_TYPE = 0.2
+MIN_CELLS_PER_TYPE = 100
+MICROGLIA_LABEL = "microglial cell"
+# The mature label; "oligodendrocyte precursor cell" is a separate label.
+OLIGODENDROCYTE_LABEL = "oligodendrocyte"
 
 
 def load_signature(
@@ -137,40 +141,68 @@ def gene_summary(
     )
 
 
-def oligodendrocyte_split(
+def column_label(cell_type: str) -> str:
+    """Turn a Census cell type label into a column-name fragment."""
+    return "_".join(cell_type.replace(",", " ").replace("-", " ").split())
+
+
+def cell_type_split(
     microglia: pd.DataFrame,
-    oligodendrocytes: pd.DataFrame,
+    cell_types: dict[str, pd.DataFrame],
     genes: Sequence[str],
     min_fold: float = MIN_FOLD_OVER_MICROGLIA,
-    min_detection: float = MIN_DETECTION_IN_OLIGODENDROCYTES,
+    min_detection: float = MIN_DETECTION_IN_CELL_TYPE,
 ) -> pd.DataFrame:
-    """Assign each gene to the oligodendrocyte or non-oligodendrocyte part.
+    """Assign each gene to the oligodendrocyte, other-cell-type or microglial part.
 
-    A gene is oligodendrocyte-enriched when its mean log-normalised expression in
-    oligodendrocytes is at least min_fold times that in microglia and it is detected
-    in at least min_detection of oligodendrocytes.
+    A gene is enriched in a cell type when its mean log-normalised expression there
+    is at least min_fold times that in microglia and it is detected in at least
+    min_detection of that type's cells. Genes enriched in oligodendrocytes form the
+    oligodendrocyte part, genes enriched in any other type form the other-cell-type
+    part, and genes enriched in none form the microglial part.
 
     Parameters
     ----------
-    microglia, oligodendrocytes
-        Output of gene_summary for each cell type.
+    microglia
+        Output of gene_summary for microglia.
+    cell_types
+        Census cell type label to the output of gene_summary for that type. One label
+        must be OLIGODENDROCYTE_LABEL.
     genes
         Mouse symbols to assign.
 
     Returns
     -------
     pd.DataFrame
-        One row per gene with both summaries and a group column: "oligodendrocyte",
-        "non_oligodendrocyte", or "absent" for genes missing from either dataset.
+        One row per gene with the microglia summary, the mean, detected fraction and
+        enrichment flag for each type, enriched_in (types joined by ";") and part:
+        "oligodendrocyte", "other_cell_type", "microglial", or "absent" for genes
+        missing from any summary.
     """
     split = pd.DataFrame({"mouse": list(genes)})
     split = split.join(microglia.add_suffix("_microglia"), on="mouse")
-    split = split.join(oligodendrocytes.add_suffix("_oligodendrocyte"), on="mouse")
-    absent = split[["mean_microglia", "mean_oligodendrocyte"]].isna().any(axis=1)
-    enriched = (split["mean_oligodendrocyte"] >= min_fold * split["mean_microglia"]) & (
-        split["frac_detected_oligodendrocyte"] >= min_detection
-    )
-    split["group"] = np.where(
-        absent, "absent", np.where(enriched, "oligodendrocyte", "non_oligodendrocyte")
+    absent = split["mean_microglia"].isna()
+    enriched = {}
+    for cell_type, summary in cell_types.items():
+        label = column_label(cell_type)
+        split = split.join(summary.add_suffix(f"_{label}"), on="mouse")
+        absent |= split[f"mean_{label}"].isna()
+        enriched[cell_type] = (split[f"mean_{label}"] >= min_fold * split["mean_microglia"]) & (
+            split[f"frac_detected_{label}"] >= min_detection
+        )
+        split[f"enriched_{label}"] = enriched[cell_type]
+    split["enriched_in"] = [
+        ";".join(cell_type for cell_type, flags in enriched.items() if flags.iloc[i])
+        for i in range(len(split))
+    ]
+    in_oligodendrocytes = enriched[OLIGODENDROCYTE_LABEL]
+    in_other = pd.concat(
+        [flags for cell_type, flags in enriched.items() if cell_type != OLIGODENDROCYTE_LABEL],
+        axis=1,
+    ).any(axis=1)
+    split["part"] = np.select(
+        [absent, in_oligodendrocytes, in_other],
+        ["absent", "oligodendrocyte", "other_cell_type"],
+        default="microglial",
     )
     return split

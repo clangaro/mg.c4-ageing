@@ -3,8 +3,8 @@
 Usage:
     python -m mgc4_ageing.fetch --out data/tms_microglia.h5ad
 
-Writes AnnData files of raw counts with cell metadata for the microglia and the
-oligodendrocytes, and a table of the mice that gave microglia.
+Writes AnnData files of raw counts with cell metadata for the microglia and for all
+brain non-myeloid cells, and a table of the mice that gave microglia.
 """
 
 import argparse
@@ -15,7 +15,7 @@ import anndata
 import cellxgene_census
 import pandas as pd
 
-from mgc4_ageing.analyse import add_age
+from mgc4_ageing.ages import add_age
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,6 @@ DATASET_ID = "c08f8441-4a10-4748-872a-e70c0bcccdba"
 # is_primary_data=False.
 NON_MYELOID_DATASET_ID = "66ff82b4-9380-469c-bc4b-cfa08eacd325"
 MICROGLIA_LABEL = "microglial cell"
-# The mature label; "oligodendrocyte precursor cell" is a separate label.
-OLIGODENDROCYTE_LABEL = "oligodendrocyte"
 OBS_COLUMNS = [
     "dataset_id",
     "donor_id",
@@ -52,19 +50,19 @@ def mice_summary(obs: pd.DataFrame) -> pd.DataFrame:
 
 
 def fetch_cells(
-    census: "cellxgene_census.soma.Collection", dataset_id: str, cell_type: str
+    census: "cellxgene_census.soma.Collection", dataset_id: str, cell_type: str | None = None
 ) -> anndata.AnnData:
-    """Read the brain cells of one cell type from one Census dataset, with gene
-    symbols as var_names."""
+    """Read the brain cells of one Census dataset, optionally of one cell type, with
+    gene symbols as var_names."""
     datasets = census["census_info"]["datasets"].read().concat().to_pandas()
     dataset = datasets[datasets["dataset_id"] == dataset_id]
     if dataset.empty:
         raise SystemExit(f"dataset {dataset_id} not in this census")
     title = dataset["dataset_title"].iloc[0]
     logger.info(f"dataset {dataset_id}: {title}")
-    obs_filter = (
-        f"cell_type == '{cell_type}' and tissue_general == 'brain' and dataset_id == '{dataset_id}'"
-    )
+    obs_filter = f"tissue_general == 'brain' and dataset_id == '{dataset_id}'"
+    if cell_type is not None:
+        obs_filter = f"cell_type == '{cell_type}' and {obs_filter}"
     adata = cellxgene_census.get_anndata(
         census,
         organism="Mus musculus",
@@ -91,19 +89,19 @@ def cell_type_counts(census: "cellxgene_census.soma.Collection", dataset_id: str
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(
-        description="download tms brain microglia and oligodendrocytes from the census"
+        description="download tms brain microglia and non-myeloid cells from the census"
     )
     parser.add_argument("--out", default="data/tms_microglia.h5ad")
-    parser.add_argument("--oligodendrocytes-out", default="data/tms_oligodendrocytes.h5ad")
+    parser.add_argument("--non-myeloid-out", default="data/tms_non_myeloid.h5ad")
     parser.add_argument("--summary", default="results/mice_summary.csv")
     parser.add_argument("--census-version", default=CENSUS_VERSION)
     parser.add_argument("--dataset-id", default=DATASET_ID)
     parser.add_argument("--non-myeloid-dataset-id", default=NON_MYELOID_DATASET_ID)
     args = parser.parse_args()
     out_path = Path(args.out)
-    oligodendrocytes_path = Path(args.oligodendrocytes_out)
+    non_myeloid_path = Path(args.non_myeloid_out)
     summary_path = Path(args.summary)
-    for path in (out_path, oligodendrocytes_path, summary_path):
+    for path in (out_path, non_myeloid_path, summary_path):
         path.parent.mkdir(parents=True, exist_ok=True)
 
     with cellxgene_census.open_soma(census_version=args.census_version) as census:
@@ -111,12 +109,12 @@ def main() -> None:
         cell_types = cell_type_counts(census, args.non_myeloid_dataset_id)
         print(f"cell types in {args.non_myeloid_dataset_id}:")
         print(cell_types.to_string())
-        oligodendrocytes = fetch_cells(census, args.non_myeloid_dataset_id, OLIGODENDROCYTE_LABEL)
+        non_myeloid = fetch_cells(census, args.non_myeloid_dataset_id)
 
     microglia.write_h5ad(out_path)
     logger.info(f"saved {out_path}")
-    oligodendrocytes.write_h5ad(oligodendrocytes_path)
-    logger.info(f"saved {oligodendrocytes_path}")
+    non_myeloid.write_h5ad(non_myeloid_path)
+    logger.info(f"saved {non_myeloid_path}")
 
     mice = mice_summary(microglia.obs)
     print(mice.to_string(index=False))

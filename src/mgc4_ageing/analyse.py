@@ -30,13 +30,15 @@ from mgc4_ageing.orthology import (
 from mgc4_ageing.score import log_normalise, score_cells
 from mgc4_ageing.signature import (
     EXPECTED_GENES,
+    MICROGLIA_LABEL,
+    MIN_CELLS_PER_TYPE,
     SUBCLUSTER,
     SUPPLEMENTARY_XLSX,
+    cell_type_split,
     census_symbols,
     gene_summary,
     load_signature,
     map_signature,
-    oligodendrocyte_split,
 )
 
 logger = logging.getLogger(__name__)
@@ -97,7 +99,7 @@ def main() -> None:
         description="score tms microglia for the mg.c4 signature and test it against age"
     )
     parser.add_argument("--h5ad", default="data/tms_microglia.h5ad")
-    parser.add_argument("--oligodendrocytes-h5ad", default="data/tms_oligodendrocytes.h5ad")
+    parser.add_argument("--non-myeloid-h5ad", default="data/tms_non_myeloid.h5ad")
     parser.add_argument("--signature-xlsx", default=str(SUPPLEMENTARY_XLSX))
     parser.add_argument("--out", default="results")
     args = parser.parse_args()
@@ -112,7 +114,7 @@ def main() -> None:
     mgi_report = fetch_mgi_report(DATA_DIR)
     mapping = map_signature(signature, mgi_report, fetch_hgnc_complete_set(DATA_DIR))
     microglia = anndata.read_h5ad(args.h5ad)
-    oligodendrocytes = anndata.read_h5ad(args.oligodendrocytes_h5ad)
+    non_myeloid = anndata.read_h5ad(args.non_myeloid_h5ad)
     ensembl_of = mouse_ensembl_ids(mgi_report, fetch_mgi_ensembl_report(DATA_DIR))
     in_census = census_symbols(mapping["mouse"], microglia.var, ensembl_of)
     mapping["census_symbol"] = in_census["census_symbol"].values
@@ -142,17 +144,38 @@ def main() -> None:
     mapped = mapped[mapped["census_symbol"] != ""]
     genes = mapped["census_symbol"]
     microglia_normalised = log_normalise(microglia.X)
-    split = oligodendrocyte_split(
+    type_counts = non_myeloid.obs["cell_type"].astype(str).value_counts()
+    print(f"\ncell types in the non-myeloid dataset ({len(non_myeloid)} cells)")
+    print(type_counts.to_string())
+    used_types = [
+        cell_type
+        for cell_type, count in type_counts.items()
+        if count >= MIN_CELLS_PER_TYPE and cell_type != MICROGLIA_LABEL
+    ]
+    logger.info(f"cell types compared with microglia: {', '.join(used_types)}")
+    non_myeloid_normalised = log_normalise(non_myeloid.X)
+    cell_type_of = non_myeloid.obs["cell_type"].astype(str).values
+    split = cell_type_split(
         gene_summary(microglia_normalised, list(microglia.var_names), genes),
-        gene_summary(log_normalise(oligodendrocytes.X), list(oligodendrocytes.var_names), genes),
+        {
+            cell_type: gene_summary(
+                non_myeloid_normalised[cell_type_of == cell_type],
+                list(non_myeloid.var_names),
+                genes,
+            )
+            for cell_type in used_types
+        },
         genes,
     )
     split.insert(0, "human", mapped["human"].values)
-    split.to_csv(out_dir / "oligo_split.csv", index=False)
-    group_counts = split["group"].value_counts()
-    logger.info(f"signature genes per group: {group_counts.to_dict()}")
-    oligo_genes = split.loc[split["group"] == "oligodendrocyte", "mouse"].tolist()
-    non_oligo_genes = split.loc[split["group"] == "non_oligodendrocyte", "mouse"].tolist()
+    split.to_csv(out_dir / "cell_type_split.csv", index=False)
+    logger.info(f"signature genes per part: {split['part'].value_counts().to_dict()}")
+    other = split[split["part"] == "other_cell_type"]
+    print(f"\nother-cell-type part ({len(other)} genes)")
+    print(other[["mouse", "enriched_in"]].to_string(index=False))
+    oligo_genes = split.loc[split["part"] == "oligodendrocyte", "mouse"].tolist()
+    non_oligo_genes = split.loc[split["part"].isin(["other_cell_type", "microglial"]), "mouse"]
+    non_oligo_genes = non_oligo_genes.tolist()
     print(f"\noligodendrocyte part ({len(oligo_genes)} genes)")
     print(", ".join(oligo_genes))
 

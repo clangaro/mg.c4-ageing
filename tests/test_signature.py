@@ -1,11 +1,11 @@
-"""Signature selection, orthology mapping and the oligodendrocyte split (no network)."""
+"""Signature selection, orthology mapping and the cell-type split (no network)."""
 
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from mgc4_ageing.signature import load_signature, map_signature, oligodendrocyte_split
+from mgc4_ageing.signature import cell_type_split, load_signature, map_signature
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -35,21 +35,31 @@ def test_map_signature_recovers_previous_symbols():
     assert mapped["hgnc_note"].tolist() == ["", "", "no hgnc match"]
 
 
-def test_oligodendrocyte_split():
+def test_cell_type_split_assigns_parts():
+    index = pd.Index(["Plp1", "Gfap", "Cx3cr1", "Mog"], name="mouse")
     microglia = pd.DataFrame(
-        {"mean": [0.1, 1.0, 0.1], "frac_detected": [0.05, 0.9, 0.05]},
-        index=pd.Index(["Plp1", "Sort1", "Mog"], name="mouse"),
+        {"mean": [0.1, 0.1, 3.0, 0.1], "frac_detected": [0.05, 0.05, 0.99, 0.05]}, index=index
     )
     oligodendrocytes = pd.DataFrame(
-        {"mean": [3.0, 1.5, 0.5], "frac_detected": [0.95, 0.8, 0.1]},
-        index=pd.Index(["Plp1", "Sort1", "Mog"], name="mouse"),
+        {"mean": [3.0, 0.1, 0.1, 0.5], "frac_detected": [0.95, 0.05, 0.05, 0.1]}, index=index
     )
-    split = oligodendrocyte_split(microglia, oligodendrocytes, ["Plp1", "Sort1", "Mog", "Car14"])
-    groups = dict(zip(split["mouse"], split["group"], strict=True))
-    assert groups == {
+    astrocytes = pd.DataFrame(
+        {"mean": [2.0, 2.5, 0.1, 0.1], "frac_detected": [0.5, 0.9, 0.05, 0.05]}, index=index
+    )
+    split = cell_type_split(
+        microglia,
+        {"oligodendrocyte": oligodendrocytes, "astrocyte": astrocytes},
+        ["Plp1", "Gfap", "Cx3cr1", "Mog", "Car14"],
+    )
+    parts = dict(zip(split["mouse"], split["part"], strict=True))
+    assert parts == {
         "Plp1": "oligodendrocyte",
-        "Sort1": "non_oligodendrocyte",
-        "Mog": "non_oligodendrocyte",
+        "Gfap": "other_cell_type",
+        "Cx3cr1": "microglial",
+        "Mog": "microglial",
         "Car14": "absent",
     }
+    enriched_in = dict(zip(split["mouse"], split["enriched_in"], strict=True))
+    assert enriched_in["Plp1"] == "oligodendrocyte;astrocyte"
+    assert enriched_in["Gfap"] == "astrocyte"
     assert np.isnan(split.loc[split["mouse"] == "Car14", "mean_microglia"]).all()
