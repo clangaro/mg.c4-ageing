@@ -1,0 +1,10 @@
+DB Class Key	Common Organism Name	NCBI Taxon ID	Symbol	EntrezGene ID
+100	mouse, laboratory	10090	Cst7	13011
+100	human	9606	CST7	8530
+200	human	9606	CES1	1066
+200	mouse, laboratory	10090	Ces1c	13884
+200	mouse, laboratory	10090	Ces1d	104158
+300	human	9606	HLA-A	3105
+300	human	9606	HLA-B	3106
+300	mouse, laboratory	10090	H2-K1	14972
+300	mouse, laboratory	10090	H2-D1	14964

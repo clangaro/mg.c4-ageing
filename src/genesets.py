@@ -6,6 +6,12 @@ Replace MGC4_HUMAN with the full signature (Fig. 4G / supplement, or from the
 authors) before drawing conclusions.
 """
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from orthology import map_human_to_mouse  # noqa: E402
+
 # Genes named in the text: PLP1 (most upregulated), SOX10, MAPT, plus the
 # disease-upregulated genes shown in Supp. Fig. 10B.
 MGC4_HUMAN = [
@@ -13,9 +19,12 @@ MGC4_HUMAN = [
     "SLC24A3", "LAT2", "CST7", "CTSC", "DUSP5", "BRF2",
 ]
 
-# One-to-one orthologues for these genes follow simple case conversion.
-# Check any genes you add against Ensembl/MGI orthology instead.
-MGC4_MOUSE = [g.capitalize() for g in MGC4_HUMAN]
+# Mouse orthologues from MGI homology classes, 1:1 only (see orthology.py).
+_MAPPING, MGC4_DROPPED = map_human_to_mouse(MGC4_HUMAN)
+MGC4_MOUSE = [_MAPPING[g] for g in MGC4_HUMAN if g in _MAPPING]
+print("mg.C4 human->mouse: dropped "
+      + (", ".join(f"{g} ({why})" for g, why in MGC4_DROPPED) if MGC4_DROPPED else "none")
+      + f"; {len(MGC4_MOUSE)}/{len(MGC4_HUMAN)} mapped")
 
 # The same set without oligodendrocyte genes. If an age effect only appears
 # with Plp1/Sox10 included, it may come from oligodendrocyte RNA rather
