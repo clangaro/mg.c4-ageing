@@ -1,1 +1,1 @@
-"""Tests whether an mg.C4-like microglial state rises with age in mouse brain."""
+"""Tests whether the mg.C4 microglial state changes with age in human hippocampal microglia."""

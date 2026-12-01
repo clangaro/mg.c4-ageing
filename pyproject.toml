@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mgc4-ageing"
 version = "0.1.0"
-description = "Test whether an mg.C4-like microglial state rises with age in Tabula Muris Senis brain microglia"
+description = "Test whether the mg.C4 microglial state changes with age in human hippocampal microglia"
 requires-python = ">=3.11"
 dependencies = [
     "numpy",
@@ -14,9 +14,6 @@ dependencies = [
     "openpyxl",
     "h5py",
     "statsmodels",
-    "matplotlib",
-    "anndata",
-    "cellxgene-census",
 ]
 
 [project.optional-dependencies]

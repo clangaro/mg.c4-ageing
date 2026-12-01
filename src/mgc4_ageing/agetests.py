@@ -1,4 +1,4 @@
-"""High-cell flags and per-mouse age tests with Spearman and OLS."""
+"""High-cell flags and per-donor age tests with Spearman and OLS."""
 
 import logging
 from collections.abc import Sequence
@@ -29,14 +29,10 @@ def high_flags(
     cells: pd.DataFrame,
     set_names: Sequence[str],
     high_quantile: float = HIGH_SCORE_QUANTILE,
-    reference: pd.Series | None = None,
+    *,
+    reference: pd.Series,
 ) -> pd.DataFrame:
-    """Flag cells scoring above the high_quantile quantile of reference cells, per set.
-
-    The reference cells default to those with the lowest age_months.
-    """
-    if reference is None:
-        reference = cells["age_months"] == cells["age_months"].min()
+    """Flag cells scoring above the high_quantile quantile of reference cells, per set."""
     return pd.DataFrame(
         {
             name: cells[name] > cells.loc[reference, name].quantile(high_quantile)
@@ -48,12 +44,10 @@ def high_flags(
 def ols_age(
     per_unit: pd.DataFrame,
     measure: str,
-    age: str = "age_months",
+    age: str = "Age",
     covariates: Sequence[str] = (),
 ) -> AgeFit:
     """Fit measure ~ age + sex + covariates by OLS, leaving sex out when only one is present."""
-    # Census returns sex as a categorical with unused levels, which C(sex) would
-    # turn into all-zero columns.
     per_unit = per_unit.assign(sex=per_unit["sex"].astype(str))
     sex_term = " + C(sex)" if per_unit["sex"].nunique() > 1 else ""
     extra_terms = "".join(f" + {covariate}" for covariate in covariates)
@@ -67,13 +61,13 @@ def run_age_tests(
     per_unit: pd.DataFrame,
     measures: Sequence[str],
     min_cells: int = MIN_CELLS,
-    age: str = "age_months",
+    age: str = "Age",
     covariates: Sequence[str] = (),
-    unit: str = "mice",
+    unit: str = "donors",
 ) -> pd.DataFrame:
-    """Test each per-animal or per-donor measure against age with Spearman and OLS, per assay.
+    """Test each per-donor measure against age with Spearman and OLS, per assay.
 
-    Units (mice or donors) with fewer than min_cells cells are excluded. The OLS
+    Donors with fewer than min_cells cells are excluded. The OLS
     model is measure ~ age + sex + covariates. Benjamini-Hochberg q-values are
     computed across the measures of each assay, separately for the Spearman and OLS
     p-values.

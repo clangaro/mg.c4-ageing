@@ -2,7 +2,7 @@
 
 Uses single-nucleus RNA from the Zemke et al. human hippocampus multiome study
 (GEO GSE278576): 40 neurotypical donors aged 20 to 95. The mg.C4 genes from
-Supplementary Data 12 are used as human symbols, without orthology mapping.
+Supplementary Data 12 are matched to the RNA features by their symbols as given.
 
 Usage:
     python -m mgc4_ageing.human --out results/human/
@@ -23,9 +23,9 @@ import scipy.sparse as sp
 from scipy import stats
 
 from mgc4_ageing.agetests import MIN_CELLS, high_flags, run_age_tests
-from mgc4_ageing.genesets import DATA_DIR
 from mgc4_ageing.score import log_normalise, score_cells, score_genes
 from mgc4_ageing.signature import (
+    DATA_DIR,
     EXPECTED_GENES,
     SUBCLUSTER,
     SUPPLEMENTARY_XLSX,
@@ -105,7 +105,7 @@ def fetch_donor_h5(donor: str, h5_dir: Path, base_url: str = GEO_SUPPLEMENTARY_U
 
 
 def make_unique(names: Sequence[str]) -> list[str]:
-    """Append -1, -2, ... to repeated names, as anndata's var_names_make_unique does."""
+    """Append -1, -2, ... to repeated names so that every name is unique."""
     seen: dict[str, int] = {}
     unique = []
     for name in names:
@@ -528,7 +528,7 @@ def main() -> None:
         },
         present,
         oligodendrocyte_label=OLIGODENDROCYTE_SUBCLASS,
-    ).rename(columns={"mouse": "gene"})
+    )
     split.to_csv(out_dir / "signature_split.csv", index=False)
     logger.info(f"signature genes per part: {split['part'].value_counts().to_dict()}")
     for part in ("oligodendrocyte", "other_cell_type"):
