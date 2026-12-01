@@ -20,10 +20,11 @@ import h5py
 import numpy as np
 import pandas as pd
 import scipy.sparse as sp
+from scipy import stats
 
 from mgc4_ageing.agetests import MIN_CELLS, high_flags, run_age_tests
 from mgc4_ageing.genesets import DATA_DIR
-from mgc4_ageing.score import log_normalise, score_cells
+from mgc4_ageing.score import log_normalise, score_cells, score_genes
 from mgc4_ageing.signature import (
     EXPECTED_GENES,
     SUBCLUSTER,
@@ -56,6 +57,10 @@ PART_OF_SET = {
     "signature_microglial": "microglial",
 }
 IDENTITY_GENES = ["P2RY12", "TMEM119", "CX3CR1"]
+DOWNSAMPLING_PERCENTILE = 10
+DOWNSAMPLING_SEED = 0
+N_RANDOM_SETS = 100
+RANDOM_SET_SEED = 0
 
 
 def load_metadata(path: Path) -> pd.DataFrame:
@@ -220,6 +225,218 @@ def high_cells_table(
     return summary.reset_index()
 
 
+def thin_counts(
+    counts: sp.spmatrix, target: int, seed: int = DOWNSAMPLING_SEED
+) -> tuple[sp.csr_matrix, np.ndarray]:
+    """Downsample each cell's counts to exactly `target` molecules.
+
+    Molecules are drawn without replacement (a multivariate hypergeometric draw over
+    the cell's genes), so every kept cell ends with the same total. Cells with fewer
+    than `target` counts are dropped.
+
+    Returns
+    -------
+    thinned : sp.csr_matrix
+        Kept cells by genes.
+    kept : np.ndarray
+        Boolean mask over the input cells.
+    """
+    counts = sp.csr_matrix(counts)
+    if not np.array_equal(counts.data, np.round(counts.data)):
+        raise ValueError("counts must be integers")
+    rng = np.random.default_rng(seed)
+    totals = np.asarray(counts.sum(axis=1)).ravel()
+    kept = totals >= target
+    data, indices, indptr = [], [], [0]
+    for row in np.flatnonzero(kept):
+        start, end = counts.indptr[row], counts.indptr[row + 1]
+        drawn = rng.multivariate_hypergeometric(counts.data[start:end].astype(np.int64), target)
+        nonzero = drawn > 0
+        data.append(drawn[nonzero])
+        indices.append(counts.indices[start:end][nonzero])
+        indptr.append(indptr[-1] + int(nonzero.sum()))
+    thinned = sp.csr_matrix(
+        (
+            np.concatenate(data) if data else np.array([], dtype=np.int64),
+            np.concatenate(indices) if indices else np.array([], dtype=np.int32),
+            np.array(indptr),
+        ),
+        shape=(int(kept.sum()), counts.shape[1]),
+    )
+    return thinned, kept
+
+
+def matched_random_sets(
+    normalised: sp.spmatrix,
+    genes: Sequence[str],
+    template: Sequence[str],
+    excluded: Iterable[str],
+    n_draws: int = N_RANDOM_SETS,
+    n_bins: int = 25,
+    seed: int = RANDOM_SET_SEED,
+) -> list[list[str]]:
+    """Draw random gene sets matched to `template` in size and mean expression.
+
+    Genes are split into n_bins bins by mean expression, as in score_genes, and each
+    template gene is replaced by a random gene from its bin outside `excluded`.
+    """
+    rng = np.random.default_rng(seed)
+    means = np.asarray(normalised.mean(axis=0)).ravel()
+    order = np.argsort(means, kind="stable")
+    expression_bin = np.empty(len(means), dtype=int)
+    expression_bin[order] = np.arange(len(means)) * n_bins // len(means)
+    column_of = {gene: i for i, gene in enumerate(genes)}
+    blocked = np.zeros(len(genes), dtype=bool)
+    blocked[[column_of[gene] for gene in excluded if gene in column_of]] = True
+    template_bins = expression_bin[[column_of[gene] for gene in template]]
+    draws = []
+    for _ in range(n_draws):
+        chosen = set()
+        for bin_id in template_bins:
+            pool = np.flatnonzero((expression_bin == bin_id) & ~blocked)
+            pool = pool[~np.isin(pool, list(chosen))]
+            chosen.add(int(rng.choice(pool)))
+        draws.append([genes[i] for i in sorted(chosen)])
+    return draws
+
+
+def donor_depth_table(cells: pd.DataFrame, counts: sp.spmatrix) -> pd.DataFrame:
+    """Per-donor library tag and median microglial counts and genes.
+
+    count_median and genes_median come from the h5 Gene Expression counts used here;
+    nCount_RNA_median and nFeature_RNA_median from the GEO metadata.
+    """
+    counts = sp.csr_matrix(counts)
+    per_cell = cells[
+        ["donor_id", "Age", "sex", "age_group", "library_tag", "nCount_RNA", "nFeature_RNA"]
+    ].assign(
+        count=np.asarray(counts.sum(axis=1)).ravel(),
+        genes=np.diff(counts.indptr),
+    )
+    by_donor = per_cell.groupby("donor_id")
+    table = by_donor[["Age", "sex", "age_group", "library_tag"]].first()
+    table["n_microglia"] = by_donor.size()
+    table["count_median"] = by_donor["count"].median()
+    table["genes_median"] = by_donor["genes"].median()
+    table["nCount_RNA_median"] = by_donor["nCount_RNA"].median()
+    table["nFeature_RNA_median"] = by_donor["nFeature_RNA"].median()
+    return table.reset_index().sort_values(["Age", "donor_id"]).reset_index(drop=True)
+
+
+def depth_checks(
+    microglia_meta: pd.DataFrame,
+    microglia_counts: sp.spmatrix,
+    genes: list[str],
+    gene_sets: dict[str, list[str]],
+    cells: pd.DataFrame,
+    out_dir: Path,
+    table_format: dict,
+) -> None:
+    """Check whether the age trends follow library depth and the deep-library batch."""
+    measures = [f"{name}_{kind}" for name in SET_NAMES for kind in ("score", "frac_high")]
+    shown = ["assay", "ages", "ols_model"]
+
+    depth = donor_depth_table(microglia_meta, microglia_counts)
+    totals = np.asarray(sp.csr_matrix(microglia_counts).sum(axis=1)).ravel()
+    target = int(np.percentile(totals, DOWNSAMPLING_PERCENTILE))
+    thinned, kept = thin_counts(microglia_counts, target)
+    depth["n_microglia_downsampled"] = (
+        (microglia_meta.loc[kept, "donor_id"].value_counts().reindex(depth["donor_id"]).fillna(0))
+        .astype(int)
+        .values
+    )
+    depth["n_dropped_downsampling"] = depth["n_microglia"] - depth["n_microglia_downsampled"]
+    depth.to_csv(out_dir / "donor_depth.csv", index=False)
+    print(
+        f"\ndownsampled to {target} counts per microglia (the {DOWNSAMPLING_PERCENTILE}th "
+        f"percentile); {int((~kept).sum())} of {len(kept)} cells dropped"
+    )
+    print(depth.to_string(**table_format))
+
+    scores, _ = score_cells(thinned, genes, gene_sets, seed=0)
+    thinned_meta = microglia_meta.loc[kept].reset_index(drop=True)
+    thinned_cells = pd.concat(
+        [thinned_meta[["donor_id", "Age", "sex", "age_group"]].assign(assay=ASSAY), scores],
+        axis=1,
+    )
+    per_donor_thinned = per_donor_measures(thinned_cells, SET_NAMES)
+    downsampled = run_age_tests(per_donor_thinned, measures, MIN_CELLS, age="Age", unit="donors")
+
+    per_donor = per_donor_measures(cells, SET_NAMES).join(
+        depth.set_index("donor_id")[["library_tag", "count_median"]], on="donor_id"
+    )
+    per_donor["deep"] = (per_donor["library_tag"] == "deep").astype(int)
+    per_donor["log_count_median"] = np.log(per_donor["count_median"])
+    batch_adjusted = run_age_tests(
+        per_donor,
+        measures,
+        MIN_CELLS,
+        age="Age",
+        covariates=["deep", "log_count_median"],
+        unit="donors",
+    )
+
+    deep_donors = set(depth.loc[depth["library_tag"] == "deep", "donor_id"])
+    deep_cells = thinned_cells[thinned_cells["donor_id"].isin(deep_donors)].reset_index(drop=True)
+    deep_only = run_age_tests(
+        per_donor_measures(deep_cells, SET_NAMES), measures, MIN_CELLS, age="Age", unit="donors"
+    )
+    deep_ages = depth.loc[depth["library_tag"] == "deep"]
+    print(f"\ndeep-library donors: {len(deep_ages)}, ages {', '.join(map(str, deep_ages['Age']))}")
+    print(deep_ages["age_group"].value_counts().sort_index().to_string())
+
+    tables = {
+        "age_tests_downsampled.csv": ("depth-matched scores, all donors", downsampled),
+        "age_tests_batch_adjusted.csv": (
+            "original scores, ols adjusted for deep library and log median count",
+            batch_adjusted,
+        ),
+        "age_tests_deep_only.csv": (
+            "depth-matched scores, deep-library donors, thresholds from their 20-39 microglia",
+            deep_only,
+        ),
+    }
+    for file_name, (title, table) in tables.items():
+        table.to_csv(out_dir / file_name, index=False)
+        print(f"\n{title}, bh across the {len(measures)} measures")
+        print(table.drop(columns=shown).to_string(**table_format))
+
+    normalised = log_normalise(thinned)
+    signature_genes = [gene for genes_in_set in gene_sets.values() for gene in genes_in_set]
+    draws = matched_random_sets(
+        normalised, genes, gene_sets["signature_microglial"], excluded=signature_genes
+    )
+    rows = []
+    reference = thinned_cells["age_group"] == REFERENCE_AGE_GROUP
+    for draw, random_genes in enumerate(draws):
+        random_score, _ = score_genes(normalised, genes, random_genes, seed=0)
+        random_cells = thinned_cells[["assay", "donor_id", "Age", "sex", "age_group"]].assign(
+            random=random_score
+        )
+        high = high_flags(random_cells, ["random"], reference=reference)["random"]
+        per_random = random_cells.assign(high=high).groupby("donor_id")
+        summary = per_random.agg(
+            Age=("Age", "first"), score=("random", "mean"), high=("high", "mean")
+        )
+        rho_score, p_score = stats.spearmanr(summary["Age"], summary["score"])
+        rho_high, p_high = stats.spearmanr(summary["Age"], summary["high"])
+        rows.append(
+            {
+                "draw": draw,
+                "n_genes": len(random_genes),
+                "rho_score": rho_score,
+                "p_score": p_score,
+                "rho_frac_high": rho_high,
+                "p_frac_high": p_high,
+            }
+        )
+    negative = pd.DataFrame(rows)
+    negative.to_csv(out_dir / "negative_control.csv", index=False)
+    quantiles = negative[["rho_score", "rho_frac_high"]].quantile([0.05, 0.5, 0.95])
+    print(f"\nrandom expression-matched sets ({len(draws)} draws), spearman rho with age")
+    print(quantiles.to_string(float_format=lambda value: f"{value:.3g}"))
+
+
 def peak_memory_gb() -> float:
     """Peak resident memory of this process in GB."""
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -380,6 +597,8 @@ def main() -> None:
     high_cells.to_csv(out_dir / "high_cells.csv", index=False)
     print("\nsignature_microglial-high microglia vs other microglia per age group")
     print(high_cells.to_string(**table_format))
+
+    depth_checks(microglia_meta, microglia_counts, genes, gene_sets, cells, out_dir, table_format)
     logger.info(f"peak memory {peak_memory_gb():.2f} gb")
 
 

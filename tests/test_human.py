@@ -8,7 +8,13 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
-from mgc4_ageing.human import load_metadata, read_10x_gene_expression, sample_reference_cells
+from mgc4_ageing.human import (
+    load_metadata,
+    matched_random_sets,
+    read_10x_gene_expression,
+    sample_reference_cells,
+    thin_counts,
+)
 
 BARCODES = ["AAAC-1", "AAAG-1", "AAAT-1", "CCCA-1"]
 FEATURES = [
@@ -94,3 +100,40 @@ def test_sample_reference_cells_caps_each_subclass():
     counts = metadata.loc[chosen, "subclass"].value_counts().to_dict()
     assert counts == {"Oligo": 4, "Astro": 2}
     assert chosen.equals(sample_reference_cells(metadata, max_cells=4, seed=1))
+
+
+def test_thin_counts_reaches_target_exactly():
+    rng = np.random.default_rng(3)
+    counts = sp.csr_matrix(rng.poisson(2.0, size=(30, 50)))
+    totals = np.asarray(counts.sum(axis=1)).ravel()
+    target = int(np.percentile(totals, 10))
+    thinned, kept = thin_counts(counts, target, seed=1)
+    assert kept.tolist() == (totals >= target).tolist()
+    assert (np.asarray(thinned.sum(axis=1)).ravel() == target).all()
+    assert (thinned.toarray() <= counts.toarray()[kept]).all()
+    again, _ = thin_counts(counts, target, seed=1)
+    assert (again != thinned).nnz == 0
+
+
+def test_thin_counts_keeps_cells_at_target_unchanged_and_drops_smaller_ones():
+    counts = sp.csr_matrix([[3, 0, 2], [1, 1, 0], [0, 4, 1]])
+    thinned, kept = thin_counts(counts, 5, seed=0)
+    assert kept.tolist() == [True, False, True]
+    assert thinned.toarray().tolist() == [[3, 0, 2], [0, 4, 1]]
+
+
+def test_thin_counts_rejects_non_integer_counts():
+    with pytest.raises(ValueError, match="integers"):
+        thin_counts(sp.csr_matrix([[1.5, 2.0]]), 1)
+
+
+def test_matched_random_sets_match_size_and_skip_excluded_genes():
+    rng = np.random.default_rng(0)
+    genes = [f"G{i}" for i in range(200)]
+    normalised = sp.csr_matrix(rng.gamma(0.5, 1.0, size=(40, 200)))
+    template = genes[:10]
+    draws = matched_random_sets(normalised, genes, template, excluded=genes[:20], n_draws=5)
+    assert len(draws) == 5
+    for draw in draws:
+        assert len(draw) == 10
+        assert not set(draw) & set(genes[:20])
