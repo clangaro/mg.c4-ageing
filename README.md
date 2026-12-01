@@ -25,6 +25,8 @@ cp ~/Downloads/41467_2026_73007_MOESM2_ESM.xlsx data/
 python -m mgc4_ageing.fetch                 # microglia, non-myeloid cells and results/mice_summary.csv
 python -m mgc4_ageing.analyse               # the signature analysis, written to results/
 python -m mgc4_ageing.proxy                 # the earlier 9-gene proxy, written to results/proxy/
+cp ~/Downloads/GSE278576_hippocampus_RNA_seurat_object_filtered_cells_metadata.tsv data/human/
+python -m mgc4_ageing.human                 # the human hippocampus analysis, written to results/human/
 python -m pytest
 ```
 
@@ -60,6 +62,14 @@ There are 14 mice in three age groups, and all four 24-month mice are male, so a
 
 The fraction of microglia with any Plp1 reads is much higher in the 3-month mice than in the 18- and 24-month mice.
 
+## Human hippocampus
+
+A second analysis asks the same question in human microglia, using single-nucleus RNA from the hippocampus multiome study of Zemke and colleagues (GEO GSE278576). It covers 40 neurotypical donors aged 20 to 95, ten in each of the age groups 20-39, 40-59, 60-79 and 80-100, with five men and five women in each group. The cell metadata from GEO, which carries the authors' subclass labels, goes in `data/human/`, and `python -m mgc4_ageing.human` downloads each donor's raw feature-barcode matrix from the GEO supplementary folder, skipping files already present at the size GEO lists. Only Gene Expression features are read from these multiome files, and only barcodes listed in the metadata are kept; the run stops if any of them is missing from its donor's file.
+
+The 508 mg.C4 genes are used as human symbols, with no orthology step. Up to 2,000 cells of each non-microglial subclass are sampled across donors with a fixed seed, leaving out the brain macrophage subclass Macro, and the enrichment rule used for the mouse split assigns each gene to an oligodendrocyte part (subclass Oligo), an other-cell-type part or a microglial part. Cells of the Microglia subclass are scored with the method used for the mouse microglia. Each donor contributes its mean score and its fraction of high cells for the full signature and each part, with high cells above the 95th percentile of microglia from the 20-39 group. Each measure is tested against age with a Spearman correlation and an OLS fit of `measure ~ Age + sex`, with Benjamini-Hochberg q-values across the eight measures. Two sensitivity analyses repeat the tests without donors that have fewer than 100 microglia, and with the donor's fraction of cells labelled Oligo added to the OLS model as a measure of how much oligodendrocyte RNA surrounded the nuclei. The identity check compares microglial-part high cells with other microglia in each age group on P2RY12, TMEM119 and CX3CR1 and on the oligodendrocyte-part score.
+
+The tissue differs from the paper's: Han, Rexach et al. sampled cortical regions, and this study sampled the hippocampus. The signature comes from chromatin gene scores, and here it is applied to RNA. Four donors have fewer than 100 microglia, which makes their per-donor values less precise.
+
 ## Earlier proxy
 
 The first version of this analysis used a proxy of nine genes named in the paper's main text: PLP1, SOX10, MAPT, SLC24A3, LAT2, CST7, CTSC, DUSP5 and BRF2, with SORT1 added in two further sets. Supplementary Data 12 replaced it: six of those genes are listed in the paper as the genes most upregulated in disease across disease-associated microglial states, and CST7 and LAT2 have negative Log2FC for mg.C4 in Supplementary Data 12. The proxy code is in `src/mgc4_ageing/proxy.py` and its outputs are written to `results/proxy/`.
@@ -75,4 +85,10 @@ The first version of this analysis used a proxy of nine genes named in the paper
 - `results/age_tests_males.csv`: the same tests in male mice.
 - `results/high_cells.csv`: microglial-part high cells against other cells in each age group.
 - `results/compare_before_after.csv`: rho, q-values and age coefficient of each measure from an earlier run beside the current ones, written when `--before` is given.
+- `results/human/donor_summary.csv`: age, sex, microglia count, oligo fraction and per-set measures for each human donor.
+- `results/human/signature_split.csv`: expression in microglia and in each sampled subclass, and the part of each human signature gene.
+- `results/human/age_tests.csv`: Spearman and OLS age tests across the 40 donors.
+- `results/human/age_tests_min100.csv`: the same tests in donors with at least 100 microglia.
+- `results/human/age_tests_oligo_adjusted.csv`: the tests with the donor's oligo fraction added to the OLS model.
+- `results/human/high_cells.csv`: microglial-part high microglia against other microglia in each age group.
 - `results/proxy/`: the outputs of the earlier 9-gene proxy analyses.
