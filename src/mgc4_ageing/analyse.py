@@ -43,7 +43,13 @@ from mgc4_ageing.signature import (
 
 logger = logging.getLogger(__name__)
 
-SET_NAMES = ["signature", "signature_oligo", "signature_non_oligo"]
+SET_NAMES = ["signature", "signature_oligo", "signature_other", "signature_microglial"]
+PART_OF_SET = {
+    "signature_oligo": "oligodendrocyte",
+    "signature_other": "other_cell_type",
+    "signature_microglial": "microglial",
+}
+COMPARED_COLUMNS = ["spearman_rho", "q_spearman", "age_coef", "q_ols"]
 
 
 def per_mouse_measures(cells: pd.DataFrame, set_names: Sequence[str]) -> pd.DataFrame:
@@ -69,7 +75,7 @@ def high_cells_table(
     cells: pd.DataFrame,
     normalised: sp.spmatrix,
     var_names: Sequence[str],
-    set_name: str = "signature_non_oligo",
+    set_name: str = "signature_microglial",
 ) -> pd.DataFrame:
     """Compare high cells for one set with all other cells in each age group.
 
@@ -93,6 +99,21 @@ def high_cells_table(
     return summary.reset_index()
 
 
+def compare_age_tests(before: pd.DataFrame, after: pd.DataFrame) -> pd.DataFrame:
+    """Put the rho, q-values and age coefficient of two age-test tables side by side.
+
+    Measures present in only one table get empty values for the other.
+    """
+    columns = ["measure", *COMPARED_COLUMNS]
+    merged = before[columns].merge(
+        after[columns], on="measure", how="outer", suffixes=("_before", "_after"), sort=False
+    )
+    order = {}
+    for measure in [*before["measure"], *after["measure"]]:
+        order.setdefault(measure, len(order))
+    return merged.sort_values("measure", key=lambda m: m.map(order)).reset_index(drop=True)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(
@@ -102,6 +123,9 @@ def main() -> None:
     parser.add_argument("--non-myeloid-h5ad", default="data/tms_non_myeloid.h5ad")
     parser.add_argument("--signature-xlsx", default=str(SUPPLEMENTARY_XLSX))
     parser.add_argument("--out", default="results")
+    parser.add_argument(
+        "--before", help="directory with earlier age_tests.csv and age_tests_males.csv to compare"
+    )
     args = parser.parse_args()
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -174,15 +198,15 @@ def main() -> None:
     print(f"\nother-cell-type part ({len(other)} genes)")
     print(other[["mouse", "enriched_in"]].to_string(index=False))
     oligo_genes = split.loc[split["part"] == "oligodendrocyte", "mouse"].tolist()
-    non_oligo_genes = split.loc[split["part"].isin(["other_cell_type", "microglial"]), "mouse"]
-    non_oligo_genes = non_oligo_genes.tolist()
     print(f"\noligodendrocyte part ({len(oligo_genes)} genes)")
     print(", ".join(oligo_genes))
 
     gene_sets = {
-        "signature": oligo_genes + non_oligo_genes,
-        "signature_oligo": oligo_genes,
-        "signature_non_oligo": non_oligo_genes,
+        "signature": split.loc[split["part"] != "absent", "mouse"].tolist(),
+        **{
+            name: split.loc[split["part"] == part, "mouse"].tolist()
+            for name, part in PART_OF_SET.items()
+        },
         "dam_core": list(DAM_CORE),
     }
     scores, genes_used = score_cells(microglia.X, microglia.var_names, gene_sets, seed=0)
@@ -196,7 +220,7 @@ def main() -> None:
     per_mouse.to_csv(out_dir / "per_mouse.csv", index=False)
     age_tests = run_age_tests(per_mouse, measures)
     age_tests.to_csv(out_dir / "age_tests.csv", index=False)
-    print("\nsignature measures vs age, all mice, bh across the 6 measures")
+    print(f"\nsignature measures vs age, all mice, bh across the {len(measures)} measures")
     print(age_tests.drop(columns=["assay", "ages", "ols_model"]).to_string(**table_format))
 
     males = cells[cells["sex"] == "male"].reset_index(drop=True)
@@ -205,14 +229,32 @@ def main() -> None:
     age_tests_males.to_csv(out_dir / "age_tests_males.csv", index=False)
     print(
         f"\nsignature measures vs age, {males['donor_id'].nunique()} male mice, "
-        "thresholds from 3-month male cells, bh across the 6 measures"
+        f"thresholds from 3-month male cells, bh across the {len(measures)} measures"
     )
     print(age_tests_males.drop(columns=["assay", "ages", "ols_model"]).to_string(**table_format))
 
     high_cells = high_cells_table(cells, microglia_normalised, list(microglia.var_names))
     high_cells.to_csv(out_dir / "high_cells.csv", index=False)
-    print("\nsignature_non_oligo-high cells vs other cells per age group")
+    print("\nsignature_microglial-high cells vs other cells per age group")
     print(high_cells.to_string(**table_format))
+
+    if args.before:
+        before_dir = Path(args.before)
+        comparison = pd.concat(
+            [
+                compare_age_tests(pd.read_csv(before_dir / "age_tests.csv"), age_tests).assign(
+                    mice="all"
+                ),
+                compare_age_tests(
+                    pd.read_csv(before_dir / "age_tests_males.csv"), age_tests_males
+                ).assign(mice="male"),
+            ],
+            ignore_index=True,
+        )
+        comparison = comparison[["mice", *comparison.columns[:-1]]]
+        comparison.to_csv(out_dir / "compare_before_after.csv", index=False)
+        print(f"\nage tests before ({before_dir}) and after")
+        print(comparison.to_string(**table_format))
 
 
 if __name__ == "__main__":
