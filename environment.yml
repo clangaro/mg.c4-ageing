@@ -6,6 +6,7 @@ dependencies:
   - numpy
   - pandas
   - scipy
+  - statsmodels
   - matplotlib
   - anndata
   - pytest
